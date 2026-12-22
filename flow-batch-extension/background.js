@@ -35,12 +35,9 @@ async function attach(tabId) {
 
 async function detach(tabId) {
   attached.delete(tabId);
-  try {
-    await cmd(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false });
-    await chrome.debugger.detach({ tabId });
-  } catch (_) {
-    /* already detached */
-  }
+  // two separate steps, so a problem with the first never leaves the tab attached
+  await cmd(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => {});
+  await chrome.debugger.detach({ tabId }).catch(() => {}); // fails only if already detached
 }
 
 async function click(tabId, x, y) {

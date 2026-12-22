@@ -343,6 +343,9 @@
   }
 
   const radio = (box, label) => [...box.querySelectorAll('[role="radio"]')].find((r) => lastWord(r.innerText) === label) || null;
+  // Long, because a minimized Chrome redraws only about once a second and the
+  // agent's settings show the old value again for a moment while Flow saves.
+  const CHOICE_WAIT = 7000;
   const isChosen = (el) => !!el && el.getAttribute('aria-checked') === 'true';
 
   /** Picks a button like "x4", "2k" or "Image". getBox is called again because Flow may redraw it. */
@@ -351,7 +354,7 @@
     if (!r) return false;
     if (isChosen(r)) return true;
     r.click();
-    return !!(await waitFor(() => getBox() && isChosen(radio(getBox(), label)), 2500));
+    return !!(await waitFor(() => getBox() && isChosen(radio(getBox(), label)), CHOICE_WAIT));
   }
 
   /** Picks a size like "9:16" from Flow's "Aspect ratio" menu. */
@@ -370,7 +373,7 @@
       return false;
     }
     item.click();
-    return !!(await waitFor(() => current() === ratio, 2500));
+    return !!(await waitFor(() => current() === ratio, CHOICE_WAIT));
   }
 
   /** Sets size, resolution and number of images; the same controls exist in both of Flow's settings. */
@@ -421,37 +424,59 @@
   const imageDefaultsRow = () =>
     agentPanel() && [...agentPanel().querySelectorAll('button')].find((b) => visible(b) && /Image defaults/i.test(b.innerText));
 
-  /** Agent on: the same choices, in "Agent settings" > "Image defaults". */
+  /** What the "Image defaults" button says now, for example "Nano Banana 3, 16:9, 2 outputs". */
+  function agentDefaults() {
+    const text = clean(imageDefaultsRow()?.innerText).replace(/^.*Image defaults\s*/i, '').replace(/\s*arrow_\w+$/, '');
+    return { text, ratio: (text.match(/\b\d+:\d+\b/) || [''])[0], count: Number((text.match(/(\d+)\s+output/i) || [])[1]) || 0 };
+  }
+
+  /**
+   * Agent on: the same choices, in "Agent settings" > "Image defaults".
+   * After a change Flow shows the new value, falls back to the old one for a
+   * second or two while it saves, and then shows the new one for good. So a
+   * change only counts once it has stayed for a while.
+   */
   async function configureAgent(opts) {
     opts = opts || {};
-    const back = async (done) => {
-      const b = agentPanel() && byLabel('Back', agentPanel());
-      if (b) b.click();
-      return waitFor(done, 3000);
+    const back = () => agentPanel() && byLabel('Back', agentPanel())?.click();
+    const asWanted = () => {
+      const now = agentDefaults();
+      return now.text && (!opts.ratio || now.ratio === opts.ratio) && (!opts.count || now.count === opts.count);
     };
     const open = byLabel('Agent settings');
     if (!open) throw new Error("Couldn't find the Flow agent's settings button.");
     open.click();
     if (!(await waitFor(imageDefaultsRow, 4000))) throw new Error("Couldn't open the Flow agent's settings.");
     let warnings = [];
-    let summary = '';
+    let now;
     try {
-      if (opts.ratio || opts.resolution || opts.count) {
+      await sleep(300);
+      if (opts.resolution || !asWanted()) {
         imageDefaultsRow().click();
         if (!(await waitFor(() => agentPanel() && radio(agentPanel(), 'x1'), 4000))) throw new Error("Couldn't open the agent's image defaults.");
         try {
           warnings = await applyChoices(agentPanel, opts);
           await sleep(300);
         } finally {
-          await back(imageDefaultsRow);
+          back();
+          await waitFor(imageDefaultsRow, 3000);
         }
+        let since = 0;
+        const kept = await waitFor(() => {
+          if (!asWanted()) since = 0;
+          else if (!since) since = Date.now();
+          return since && Date.now() - since > 2000;
+        }, 12000);
+        if (!kept) throw new Error("Flow didn't keep the agent's new image settings. Try again.");
       }
-      summary = clean(imageDefaultsRow()?.innerText).replace(/^.*Image defaults\s*/i, '').replace(/\s*arrow_\w+$/, '');
+      now = agentDefaults();
     } finally {
-      await back(editor);
+      back();
+      // the panel takes over a second to slide away, and its buttons still react until then
+      await waitFor(() => editor() && (!agentPanel() || agentPanelClose()), 5000);
       await settle();
     }
-    return { mode: 'Image', perPrompt: Number((summary.match(/(\d+)\s+output/i) || [])[1]) || 1, credits: null, summary, warnings };
+    return { mode: 'Image', perPrompt: now.count || 1, credits: null, summary: now.text, warnings };
   }
 
   // ------------------------------------------------------------ sending
