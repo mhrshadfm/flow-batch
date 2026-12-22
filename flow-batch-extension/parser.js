@@ -3,7 +3,8 @@
  * Prompt file reader.
  *
  * Turns a .md / .txt file into a list of prompts. Each prompt is a list of
- * segments: { t: 'm', name } for a character chip, { t: 'x', text } for text.
+ * segments: { t: 'm', name } for a character chip, { t: 'm', name, ref: true }
+ * for a reference image named by its file name, { t: 'x', text } for text.
  * Works in the browser (window.FlowBatchParser) and in Node (module.exports).
  */
 (function (root) {
@@ -13,12 +14,81 @@
   const MENTION_AT_START = new RegExp('^@(' + NAME + ')', 'u');
   const LINE_STARTS_WITH_MENTION = new RegExp('^\\s*@' + '[\\p{L}\\p{N}_]', 'u');
   const NEXT_MENTION = new RegExp('\\s@[\\p{L}\\p{N}_]', 'u');
+  const STARTS_WITH_QUOTED_FILE = /^\s*@[`"“«][^`"“”«»\n]+\.\w{3,4}[`"”»]/;
   const CODE_LANGS_TO_SKIP = /^(json|js|javascript|ts|python|py|bash|sh|powershell|ps1|html|css|yaml|yml|xml|csv)$/i;
 
   // ---------------------------------------------------------------- helpers
 
   function normalizeNewlines(s) {
     return String(s || '').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+  }
+
+  function escapeRe(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  // --------------------------------------------- images named in a prompt
+
+  const IMG_EXT = '(?:png|jpe?g|webp|gif|heic|heif|avif|bmp)';
+  const QUOTES = '`"\'“”‘’«»';
+  // kitchen.png, @kitchen.png, refs/kitchen.png; names with spaces only in quotes: "my kitchen.png"
+  const IMAGE_FILE = new RegExp(
+    '@?[`"“«]([^`"“”«»\\n]{1,150}?\\.' + IMG_EXT + ')[`"”»]' +
+      '|(?<![^\\s' + QUOTES + '(\\[<,;:=*@])@?([^\\s' + QUOTES + '()<>\\[\\],;:=*|?@]+\\.' + IMG_EXT + ')(?![\\p{L}\\p{N}_])',
+    'giu'
+  );
+  // "save it as S01.jpg", "already generated as S09.jpg": the name of the result, not of a reference
+  const NAMES_THE_RESULT = /(?:\b(?:save[ds]?|saving|exported?|generated|rendered|made|created|output|delivered?)\b(?:\s+(?:it|this|image|picture|file|the\s+\w+))?\s*(?:as|to|is|file|name|:|=|→|->)*\s*)$/i;
+
+  const stem = (name) => String(name).replace(new RegExp('\\.' + IMG_EXT + '$', 'i'), '');
+  const isImageFile = (name) => new RegExp('\\.' + IMG_EXT + '$', 'i').test(String(name));
+
+  /** Image files named in a text: [{ name, at, length }]. ownNames = the prompt's own name(s), never a reference. */
+  function findImageFiles(text, ownNames) {
+    const own = (ownNames || []).filter(Boolean).map((n) => n.toLowerCase());
+    const out = [];
+    for (const m of text.matchAll(IMAGE_FILE)) {
+      const raw = (m[1] || m[2]).trim();
+      if (/:\/\//.test(raw) || /https?:\S*$/i.test(text.slice(Math.max(0, m.index - 200), m.index))) continue; // a web address
+      const name = raw.split(/[\\/]/).pop().trim();
+      if (!stem(name) || own.includes(stem(name).toLowerCase())) continue;
+      if (NAMES_THE_RESULT.test(text.slice(Math.max(0, m.index - 60), m.index))) continue;
+      out.push({ name, at: m.index, length: m[0].length });
+    }
+    return out;
+  }
+
+  /** Puts a reference chip where an image file is named for the first time; later mentions stay text. */
+  function addReferences(segs, ownNames, noteRefs) {
+    const seen = new Set();
+    const isNew = (name) => !seen.has(name.toLowerCase()) && !!seen.add(name.toLowerCase());
+    const out = [];
+    for (const s of segs) {
+      if (s.t !== 'x') {
+        out.push(s);
+        continue;
+      }
+      let pos = 0;
+      for (const f of findImageFiles(s.text, ownNames)) {
+        if (!isNew(f.name)) continue;
+        out.push({ t: 'x', text: s.text.slice(pos, f.at) }, { t: 'm', name: f.name, ref: true });
+        pos = f.at + f.length;
+      }
+      out.push({ t: 'x', text: s.text.slice(pos) });
+    }
+    const extra = (noteRefs || []).filter(isNew).map((name) => ({ t: 'm', name, ref: true }));
+    if (extra.length) {
+      let i = 0;
+      while (i < out.length && (out[i].t === 'm' || !out[i].text.trim())) i++;
+      out.splice(i, 0, ...extra);
+    }
+    return tidy(out);
+  }
+
+  /** The line above a prompt, "(the last frame; attach `S26-START.jpg` as a reference)". */
+  function referencesInNote(note, ownNames) {
+    if (!/\b(attach|referenc|upload|ingredient|based on|start(ing)? from|us(e|ing)\b)/i.test(note || '')) return [];
+    return findImageFiles(note, ownNames).map((f) => f.name);
   }
 
   function mergeText(segs) {
@@ -69,11 +139,19 @@
     let i = 0;
     while (i < lines.length && !lines[i].trim()) i++;
     const segs = [];
-    while (i < lines.length && LINE_STARTS_WITH_MENTION.test(lines[i])) {
+    while (i < lines.length && (LINE_STARTS_WITH_MENTION.test(lines[i]) || STARTS_WITH_QUOTED_FILE.test(lines[i]))) {
       const line = lines[i].trim();
       let pos = 0;
       while (pos < line.length) {
         const rest = line.slice(pos);
+        const file = rest.startsWith('@') && [...rest.matchAll(IMAGE_FILE)][0];
+        if (file && file.index === 0) {
+          segs.push({ t: 'm', name: (file[1] || file[2]).split(/[\\/]/).pop().trim(), ref: true });
+          pos += file[0].length;
+          const note = line.slice(pos).match(/^\s*\([^)]*\)/);
+          if (note) pos += note[0].length;
+          continue;
+        }
         const m = rest.match(MENTION_AT_START);
         if (m) {
           segs.push({ t: 'm', name: m[1] });
@@ -108,21 +186,36 @@
   function splitImagePromptBlocks(text) {
     // **IMAGE PROMPT · SG01**   or   **Image prompt A (first frame)**
     // followed by a fenced block
-    const re = /\*\*\s*IMAGE PROMPT\b([^*\n]*)\*\*[^\n]*\n\s*(```|~~~)[^\n]*\n([\s\S]*?)\n\s*\2/gi;
+    const re = /\*\*\s*IMAGE PROMPT\b([^*\n]*)\*\*([^\n]*)\n\s*(```|~~~)[^\n]*\n([\s\S]*?)\n\s*\3/gi;
     const out = [];
     let m;
     while ((m = re.exec(text))) {
-      const label = m[1].replace(/^[\s·:\-–—]+/, '').trim();
+      const label = m[1].replace(/^[\s·•:|\-–—]+/, '').replace(/`/g, '').trim();
+      const plain = label.replace(/\([^)]*\)/g, '').replace(/\s*[·:|–—]\s*/g, ' ').trim();
       const title = lastHeadingBefore(text, m.index);
       let id = '';
-      if (/^[A-Z]{1,4}[-_]?\d/i.test(label)) id = label.split(/\s+/)[0];
-      else {
+      let name = '';
+      let word = false;
+      if (/^[A-Z]{1,4}[-_]?\d/i.test(label)) {
+        id = label.split(/\s+/)[0];
+        // "S01 · FIRST FRAME" is saved as "S01 FIRST FRAME"
+        name = plain;
+      } else {
         const shot = (title.match(/^([A-Z]{1,4}[-_]?\d+[A-Z0-9-]*)/i) || [])[1] || '';
         const letter = (label.match(/^([A-Z])\b/) || [])[1] || '';
         id = [shot, letter].filter(Boolean).join('-');
+        // "IMAGE PROMPT · Garden at night" is a name too, "Image prompt A" is only a letter
+        if (/^\s*[·•:|\-–—]/.test(m[1]) && plain.length > 1) {
+          name = [shot, plain].filter(Boolean).join(' ');
+          word = true;
+        }
       }
-      out.push({ id, title, body: m[3] });
+      out.push({ id, name, word, title, note: m[2], body: m[4] });
     }
+    // Words that stand above several prompts name none of them.
+    const same = (a, b) => a.name.toLowerCase() === b.name.toLowerCase();
+    const repeated = out.filter((b) => b.word && out.some((o) => o !== b && same(o, b)));
+    for (const b of repeated) b.name = '';
     return out;
   }
 
@@ -135,7 +228,8 @@
       if (lang && CODE_LANGS_TO_SKIP.test(lang)) continue;
       const before = text.slice(Math.max(0, m.index - 300), m.index).split('\n').filter((l) => l.trim()).slice(-2).join(' ');
       if (/VIDEO\s+PROMPT|image-to-video/i.test(before)) continue;
-      out.push({ id: '', title: lastHeadingBefore(text, m.index), body: m[3] });
+      const above = text.slice(0, m.index).trimEnd().split('\n').pop();
+      out.push({ id: '', title: lastHeadingBefore(text, m.index), note: /^\s*(#|```|~~~)/.test(above) ? '' : above, body: m[3] });
     }
     return out;
   }
@@ -173,7 +267,7 @@
 
   /**
    * mode: 'auto' | 'image-blocks' | 'code' | 'paragraphs' | 'lines'
-   * returns { mode, prompts: [{ id, title, segs, chars }] }
+   * returns { mode, prompts: [{ id, name, title, segs }] }; name is set only when it is more than the id
    */
   function parseFile(content, mode) {
     const text = normalizeNewlines(content);
@@ -198,15 +292,39 @@
     const seen = new Map();
     const prompts = [];
     blocks.forEach((b, n) => {
-      const segs = parsePromptText(b.body);
+      const own = [b.id, b.word ? '' : b.name, shotId(b.title)];
+      const segs = addReferences(parsePromptText(b.body), own, referencesInNote(b.note, own));
       if (!segs.some((s) => s.t === 'x' && s.text.trim())) return; // nothing to say
       let id = b.id || String(n + 1).padStart(3, '0');
       const count = (seen.get(id) || 0) + 1;
       seen.set(id, count);
       if (count > 1) id += '-' + count;
-      prompts.push({ id, title: b.title || '', segs });
+      const p = { id, title: b.title || '', segs };
+      if (b.name && b.name !== b.id) p.name = b.name;
+      prompts.push(p);
     });
     return { mode: used, prompts };
+  }
+
+  /** "S01a · Weight training" -> "S01a" */
+  function shotId(title) {
+    return (String(title || '').match(/^[`*]*([A-Z]{1,4}[-_]?\d+[A-Z0-9_-]*)(?![\p{L}\p{N}])/iu) || [])[1] || '';
+  }
+
+  /** The name a prompt's image is saved under, without the .jpg: its name in the file, else its heading, else "file-001". */
+  function downloadName(prompt, fileName) {
+    const title = String(prompt.title || '').replace(/[`*]/g, '').trim();
+    let name = prompt.name;
+    if (!name && !/^\d+(-\d+)?$/.test(prompt.id)) name = prompt.id;
+    if (!name) name = shotId(title) || (title.length <= 60 ? title : title.slice(0, 60).replace(/\s+\S*$/, ''));
+    if (!name) name = String(fileName || 'image').replace(/\.\w+$/, '') + '-' + prompt.id;
+    return safeFileName(name.replace(/\.(png|jpe?g|webp)$/i, ''));
+  }
+
+  /** Leaves out what Windows doesn't allow in a file name. */
+  function safeFileName(name) {
+    const s = String(name).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/\s+/g, ' ').replace(/^[\s.-]+|[\s.-]+$/g, '').slice(0, 120).trim();
+    return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s) ? s + '_' : s || 'image';
   }
 
   // ------------------------------------------------------ character table
@@ -237,10 +355,6 @@
     return name;
   }
 
-  function escapeRe(s) {
-    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
   /** Characters whose name (or another name) appears in the text, in order. */
   function findNamesInText(text, table) {
     const hits = [];
@@ -259,13 +373,18 @@
   /**
    * The final segments sent to Flow: @names mapped to Flow character names,
    * and (if the prompt has no @names) characters found by name in the text.
+   * With references off, image file names stay plain text.
    */
-  function buildSegments(prompt, table, detectNames) {
-    let segs = prompt.segs.map((s) => (s.t === 'm' ? { t: 'm', name: resolveName(s.name, table) } : { ...s }));
-    if (!segs.some((s) => s.t === 'm') && detectNames) {
-      const body = segs.map((s) => s.text).join('');
-      const names = findNamesInText(body, table);
-      if (names.length) segs = [...names.map((name) => ({ t: 'm', name })), { t: 'x', text: body }];
+  function buildSegments(prompt, table, detectNames, references) {
+    let segs = prompt.segs.map((s) => {
+      if (s.t !== 'm') return { ...s };
+      if (!s.ref) return { t: 'm', name: resolveName(s.name, table) };
+      return references === false ? { t: 'x', text: s.name } : { ...s };
+    });
+    if (references === false) segs = joinWords(segs);
+    if (!segs.some((s) => s.t === 'm' && !s.ref) && detectNames) {
+      const body = segs.map((s) => (s.t === 'x' ? s.text : ' ')).join('').replace(IMAGE_FILE, ' '); // "Gordol.png" is not Gordol
+      segs = [...findNamesInText(body, table).map((name) => ({ t: 'm', name })), ...segs];
     }
     // never add the same character twice in a row of chips at the start
     const out = [];
@@ -282,12 +401,25 @@
     return out;
   }
 
+  /** Joins neighbouring texts, with a space where a chip used to be. */
+  function joinWords(segs) {
+    const out = [];
+    for (const s of segs) {
+      const last = out[out.length - 1];
+      if (s.t !== 'x' || !last || last.t !== 'x') out.push({ ...s });
+      else last.text += (/\s$/.test(last.text) || /^[\s.,;:!?)\]]/.test(s.text) ? '' : ' ') + s.text;
+    }
+    return out;
+  }
+
   function promptPreview(segs, max) {
-    const t = segs.filter((s) => s.t === 'x').map((s) => s.text).join(' ').replace(/\s+/g, ' ').trim();
+    const start = segs.findIndex((s) => s.t === 'x'); // the chips before it are shown as chips; an image named further on is part of its sentence
+    const words = segs.filter((s, i) => s.t === 'x' || (s.ref && i > start)).map((s) => s.text || s.name);
+    const t = words.join(' ').replace(/\s+/g, ' ').replace(/ ([.,;:!?])/g, '$1').trim();
     return t.length > (max || 90) ? t.slice(0, max || 90) + '…' : t;
   }
 
-  const api = { parseFile, parsePromptText, parseCharacterTable, resolveName, findNamesInText, buildSegments, promptPreview };
+  const api = { parseFile, parsePromptText, parseCharacterTable, resolveName, findNamesInText, buildSegments, promptPreview, findImageFiles, isImageFile, stem, downloadName, safeFileName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FlowBatchParser = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

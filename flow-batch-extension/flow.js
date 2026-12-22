@@ -19,7 +19,11 @@
  *    settle and always look the editor up again;
  *  - with the Flow agent on, the same prompt box talks to the agent. The arrow
  *    becomes a "Stop" button while the agent works, so it takes one prompt at a
- *    time. Its size and number of images are in "Agent settings" > "Image defaults".
+ *    time. Its size and number of images are in "Agent settings" > "Image defaults";
+ *  - uploaded files keep their file name as title, and the @ picker finds them by it;
+ *  - /project/<id>/edit/<workflow id> shows one image; its "Download media" menu
+ *    has "2K Upscaled" and "4K Upscaled". The upscaled picture becomes a new
+ *    entry in the project's data, which page.js reads.
  */
 (function (root) {
   'use strict';
@@ -85,13 +89,26 @@
     return ed;
   }
 
+  /**
+   * How many pictures are attached above the text. They stay there when the
+   * text is deleted by hand, and would go along with the next prompt.
+   */
+  function attachedPictures() {
+    const btn = byLabel('Clear prompt');
+    let box = editor();
+    if (!btn) return 0;
+    while (box && !box.contains(btn)) box = box.parentElement;
+    return box ? [...box.querySelectorAll('[aria-label="Ingredient"]')].filter(visible).length : 0;
+  }
+
   async function clearPrompt() {
     if (!editor()) return false;
-    if (editorIsEmpty()) return true;
+    const empty = () => editorIsEmpty() && !attachedPictures();
+    if (empty()) return true;
     const btn = byLabel('Clear prompt');
     if (btn) {
       btn.click();
-      await waitFor(editorIsEmpty, 1500);
+      await waitFor(empty, 1500);
     }
     if (!editorIsEmpty()) {
       const ed = editor();
@@ -101,7 +118,7 @@
       await waitFor(editorIsEmpty, 1500);
     }
     await settle(200, 2000);
-    return editorIsEmpty();
+    return empty();
   }
 
   /**
@@ -165,8 +182,16 @@
 
   const chipIs = (chipText, name) => {
     const n = norm(name);
-    return chipText === n || chipText.endsWith(' ' + n) || chipText.startsWith(n + ' ');
+    return chipText === n || chipText.endsWith(' ' + n) || chipText.startsWith(n + ' ') || shortened(chipText, n) || shortened(n, chipText);
   };
+
+  /** Flow writes long file names as "Characters_presenting…_4K.jpg". */
+  function shortened(short, full) {
+    const [a, b, more] = short.split('…');
+    return b != null && more == null && a.length + b.length >= 8 && full.length >= a.length + b.length && full.startsWith(a) && full.endsWith(b);
+  }
+
+  const stem = (name) => norm(name).replace(/\.(png|jpe?g|webp|gif|heic|heif|avif|bmp)$/, '');
 
   /**
    * Checks the whole prompt box before sending: exactly these chips, in this
@@ -175,7 +200,7 @@
   function checkPrompt(names, texts) {
     const chips = chipNames();
     if (chips.length !== names.length)
-      return { ok: false, reason: `expected ${names.length} character chip(s) in Flow's box, found ${chips.length}` };
+      return { ok: false, reason: `expected ${names.length} chip(s) in Flow's box, found ${chips.length}` };
     const bad = names.findIndex((n, i) => !chipIs(chips[i], n));
     if (bad >= 0) return { ok: false, reason: `chip ${bad + 1} should be @${names[bad]} but is "${chips[bad]}"` };
     const lost = texts.find((t) => !boxHasText(t));
@@ -210,10 +235,14 @@
   }
 
   /**
-   * Adds a character chip at the end of the prompt.
-   * Looks in the Characters tab for an exact name match (so "Gordolak" never
-   * picks an image called "Gordol and Gordolak waving"). With allowOther it
-   * then tries an exact title match in All (images, uploads…).
+   * Adds a chip at the end of the prompt and says which one: { ok, kind, title, many }.
+   *
+   * A character: looks in the Characters tab for an exact name match (so
+   * "Gordolak" never picks an image called "Gordol and Gordolak waving"). With
+   * allowOther it then tries an exact title match in All (images, uploads…).
+   *
+   * A reference image (ref): looks in Uploads for that file name, then in All,
+   * then for the same name with another ending (kitchen.png / kitchen.jpg).
    */
   async function addMention(name, opts) {
     opts = opts || {};
@@ -233,41 +262,59 @@
       return { ok: false, reason: 'the @ picker did not open' };
     }
     const pane = inp.closest('.cdk-overlay-pane') || document;
-    const tab = (label) => [...pane.querySelectorAll('[role="tab"]')].find((t) => lastWord(t.innerText) === label);
-    const findItem = () =>
-      [...pane.querySelectorAll('button.asset-item, [role="option"]')].find(
-        (b) => visible(b) && norm((b.querySelector('.asset-title') || b).innerText) === norm(name)
-      );
-    const search = async () => {
+    const titleOf = (b) => clean((b.querySelector('.asset-title') || b).innerText);
+    const exact = (t) => norm(t) === norm(name) || shortened(norm(t), norm(name));
+    const sameStem = (t) => stem(t) === stem(name);
+    const found = (fits) => {
+      const all = [...pane.querySelectorAll('button.asset-item, [role="option"]')].filter((b) => visible(b) && fits(titleOf(b)));
+      return all.length ? all : null;
+    };
+    const openTab = async (label) => {
+      const t = [...pane.querySelectorAll('[role="tab"]')].find((x) => lastWord(x.innerText) === label);
+      if (!t) return false;
+      t.click();
+      await sleep(350);
+      return true;
+    };
+    const search = async (text) => {
+      if (norm(inp.value) === norm(text)) return;
       inp.focus();
       inp.select();
-      document.execCommand('insertText', false, name);
+      document.execCommand('insertText', false, text);
       await sleep(50);
+    };
+    const look = async (label, text, fits, ms) => {
+      await openTab(label);
+      await search(text);
+      return waitFor(() => found(fits), ms, 150);
     };
 
     let kind = 'character';
-    const charTab = tab('Characters');
-    if (charTab) {
-      charTab.click();
-      await sleep(350);
-    }
-    await search();
-    let item = await waitFor(findItem, 4000, 150);
-    if (!item && opts.allowOther) {
-      kind = 'asset';
-      const all = tab('All');
-      if (all) {
-        all.click();
-        await sleep(350);
+    let items = null;
+    if (opts.ref) {
+      kind = 'reference';
+      items =
+        (await look('Uploads', name, exact, 3000)) ||
+        (await look('All', name, exact, 3000)) ||
+        (await look('All', stem(name), sameStem, 2500));
+    } else {
+      items = await look('Characters', name, exact, 4000);
+      if (!items && opts.allowOther) {
+        kind = 'asset';
+        items = await look('All', name, (t) => exact(t) || sameStem(t), 4000);
       }
-      if (norm(inp.value) !== norm(name)) await search();
-      item = await waitFor(findItem, 4000, 150);
     }
-    if (!item) {
+    if (!items) {
       await closePicker();
       await removeTrailingAt();
-      return { ok: false, reason: `no character called "${name}" in Flow` };
+      return {
+        ok: false,
+        notThere: true,
+        reason: opts.ref ? `no image called "${name}" in this Flow project (upload it there first)` : `no character called "${name}" in Flow`,
+      };
     }
+    const item = items.find((b) => exact(titleOf(b))) || items[0];
+    const title = titleOf(item);
     item.click();
     let added = await waitFor(() => chipCount() > before, 2000);
     if (!added) {
@@ -283,7 +330,7 @@
       await removeTrailingAt();
       return { ok: false, reason: `couldn't add "${name}"` };
     }
-    return { ok: true, kind };
+    return { ok: true, kind, title, many: items.length };
   }
 
   // ------------------------------------------------------------ mode & settings
@@ -589,20 +636,98 @@
     return { done: false, made, reply: '' };
   }
 
+  // ------------------------------------------------------------ images: Flow's data and its 2K/4K menu
+
+  /** Asks page.js, which runs in the page itself. The answer comes back at once; null = page.js isn't there. */
+  function page(cmd, args) {
+    let answer = null;
+    const got = (e) => (answer = JSON.parse(e.detail));
+    document.addEventListener('flow-batch:answer', got, { once: true });
+    document.dispatchEvent(new CustomEvent('flow-batch:ask', { detail: JSON.stringify({ cmd, args: args || {} }) }));
+    document.removeEventListener('flow-batch:answer', got);
+    if (answer && answer.error) throw new Error(answer.error);
+    return answer && answer.data;
+  }
+
+  const projectPath = () => (location.pathname.match(/^.*\/project\/[^/]+/) || [''])[0];
+  const projectId = () => projectPath().split('/').pop();
+
+  /** The media ids of the images in the grid, as far as Flow has drawn it. */
+  const tileIds = () => [...document.querySelectorAll('flow-tile-container [data-media-id]')].map((i) => i.dataset.mediaId);
+
+  /** Opens one image on its own page, by Flow's own address for it. */
+  async function openImage(image) {
+    const path = `${projectPath()}/edit/${image.flow}`;
+    if (location.pathname !== path) page('go', { path });
+    const shown = () =>
+      [...document.querySelectorAll('img')].some((i) => i.getBoundingClientRect().width > 150 && image.tokens.some((t) => i.src.includes(t)));
+    if (!(await waitFor(() => location.pathname === path && byLabel('Download media'), 12000))) throw new Error("couldn't open the image in Flow");
+    if (!(await waitFor(shown, 5000))) await sleep(1500); // Flow draws it differently: just give it time
+    await sleep(300);
+  }
+
+  /** Back to the grid of the project. */
+  async function closeImage() {
+    if (!/\/edit\//.test(location.pathname)) return;
+    page('go', { path: projectPath() });
+    await waitFor(onProjectPage, 8000);
+  }
+
+  const menuItems = () => [...document.querySelectorAll('[role="menuitem"]')].filter(visible);
+
+  async function closeMenu() {
+    if (!menuItems().length) return;
+    const backdrop = [...document.querySelectorAll('.cdk-overlay-backdrop')].pop();
+    if (backdrop) backdrop.click();
+    else document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    await waitFor(() => !menuItems().length, 1500);
+  }
+
+  /**
+   * On an image's page: "Download media" > "4K Upscaled". okToPay is asked
+   * first if Flow shows a price in credits there.
+   */
+  async function askUpscale(size, okToPay) {
+    const label = size.toUpperCase(); // '2K' | '4K'
+    await closeMenu();
+    byLabel('Download media').click();
+    const item = await waitFor(() => menuItems().find((m) => clean(m.innerText).startsWith(label)), 3000);
+    if (!item) {
+      await closeMenu();
+      throw new Error(`Flow has no ${label} choice for this image`);
+    }
+    if (item.disabled || item.getAttribute('aria-disabled') === 'true') {
+      await closeMenu();
+      throw new Error(`Flow doesn't allow ${label} for this image on your plan`);
+    }
+    const credits = Number((clean(item.innerText).match(/(\d+)\s*credit/i) || [])[1]) || 0;
+    if (credits && !(await okToPay(credits))) {
+      await closeMenu();
+      return false;
+    }
+    item.click();
+    await waitFor(() => !menuItems().length, 1500);
+    return true;
+  }
+
   // ------------------------------------------------------------ Flow's own messages
 
   const TOAST_SEL = 'mat-snack-bar-container, .mat-mdc-snack-bar-container, [role="alert"], .mdc-snackbar, [class*="snackbar"], [class*="toast"]';
   const toasts = [];
   let toastTimer = null;
-  const seenToasts = new WeakSet();
+  const seenToasts = new WeakMap(); // element -> its message
 
   function scanToasts(onToast) {
     document.querySelectorAll(TOAST_SEL).forEach((el) => {
       if (seenToasts.has(el) || !visible(el)) return;
-      const text = clean(el.innerText);
+      const text = clean(el.innerText).replace(/\s*\bDismiss$/, '');
       if (!text) return;
-      seenToasts.add(el);
-      const t = { at: Date.now(), text };
+      // a message is made of several boxes in each other: count it once
+      const outer = seenToasts.get(el.parentElement.closest(TOAST_SEL));
+      if (outer && Date.now() - outer.at < 3000 && outer.text.includes(text)) return void seenToasts.set(el, outer);
+      // say = without the name of the icon in front
+      const t = { at: Date.now(), text, say: text.replace(/^(error|warning|info|check_circle|check|cancel)\s+(?=\S)/, '') };
+      seenToasts.set(el, t);
       toasts.push(t);
       if (toasts.length > 200) toasts.shift();
       if (onToast) onToast(t);
@@ -610,12 +735,17 @@
   }
 
   function watchToasts(onToast) {
-    const obs = new MutationObserver(() => {
-      if (toastTimer) return;
-      toastTimer = setTimeout(() => {
-        toastTimer = null;
-        scanToasts(onToast);
-      }, 400);
+    const hasToast = (n) => n.nodeType === 1 && (n.matches(TOAST_SEL) || !!n.querySelector(TOAST_SEL));
+    const scan = () => {
+      toastTimer = null;
+      scanToasts(onToast);
+    };
+    const obs = new MutationObserver((changes) => {
+      // a new message soon takes the place of the last one, so read it right away
+      if (changes.some((c) => [...c.addedNodes].some(hasToast))) {
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(scan, 30);
+      } else if (!toastTimer) toastTimer = setTimeout(scan, 400);
     });
     obs.observe(document.body, { childList: true, subtree: true });
     return obs;
@@ -640,6 +770,12 @@
     agentBusy,
     waitForAgent,
     imageTiles,
+    tileIds,
+    page,
+    projectId,
+    openImage,
+    closeImage,
+    askUpscale,
     bg,
     startControl,
     stopControl,

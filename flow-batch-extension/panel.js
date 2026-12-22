@@ -1,6 +1,6 @@
 /*
  * Flow Batch by @mhrshadfm (https://github.com/mhrshadfm) · MIT License
- * The panel inside Google Flow, and the run loop.
+ * The panel inside Google Flow, the run loop and the download tab.
  */
 (function () {
   'use strict';
@@ -9,9 +9,11 @@
 
   const P = globalThis.FlowBatchParser;
   const F = globalThis.FlowDriver;
+  const DL = globalThis.FlowDownload;
   const sleep = F.sleep;
 
   const LIMIT_RE = /(limit|too many|at a time|concurrent|quota|slow down|try again later|please wait|unusual)/i;
+  const noIcon = (text) => text.replace(/^(error|warning|info)\s+(?=\S)/, '');
   const ERROR_RE = /(fail|error|couldn.?t|could not|unable|policy|violat|blocked|not allowed|isn.?t allowed)/i;
 
   const DEFAULT_SETTINGS = {
@@ -27,6 +29,11 @@
     gap: 10, // seconds from one send to the next
     maxBusy: 3, // prompts generating at once
     split: 'auto',
+    refs: true, // attach images that a prompt names by file name
+    dlFrom: 'mine', // 'mine' = images made from the prompt files, 'all' = every image in the project
+    dlSize: '4k', // 'original' | '2k' | '4k'
+    dlType: 'jpg', // 'jpg' | 'png'
+    dlThere: 'both', // a file with that name exists: 'both' | 'skip' | 'replace'
   };
 
   const MAX_PER_SEND = 4; // Flow's own limit (x4)
@@ -39,18 +46,37 @@
 
   const S = {
     // made = images already sent for a prompt that needs several sends
-    files: [], // { name, mode, open, prompts: [{ id, title, segs, status, note, on, made }] }
+    // media = ids of images the Flow agent made for it (others are found by their prompt text)
+    files: [], // { name, mode, open, prompts: [{ id, name, title, segs, status, note, on, made, media }] }
+    tab: 'make', // 'make' | 'get'
     settings: { ...DEFAULT_SETTINGS },
     collapsed: false,
     closed: false,
     pos: null, // { x, y } once the panel has been moved
     left: 0, // prompts still to do in this run, shown on the toolbar button
+    notThere: new Map(), // names that Flow didn't have in this run
     running: false,
     paused: false,
     stop: false,
     line: '',
     log: [],
   };
+
+  /** The download tab. */
+  const D = {
+    images: [], // { id, name, file, key, title, at, w, h, tokens, ups, flow }, in the order shown
+    empty: [], // [{ file, names }]: prompts without an image in this project
+    total: 0,
+    seen: '', // what the list was made from, to notice new images
+    chosen: new Set(), // media ids
+    result: new Map(), // media id -> { state, note }
+    show: 0, // how many are drawn; more with a button
+    dir: null, // folder handle
+    running: false,
+    stop: false,
+    left: 0,
+  };
+  const PAGE = 120;
 
   // ------------------------------------------------------------ storage
 
@@ -71,7 +97,7 @@
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
-      const data = { files: S.files, settings: S.settings, collapsed: S.collapsed, closed: S.closed, pos: S.pos };
+      const data = { files: S.files, settings: S.settings, collapsed: S.collapsed, closed: S.closed, pos: S.pos, tab: S.tab };
       try {
         if (hasChromeStorage()) return void (await chrome.storage.local.set({ [KEY]: data }));
       } catch (e) {}
@@ -120,7 +146,7 @@
   .fname { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fmeta { color: #9aa0a6; white-space: nowrap; font-size: 12px; }
   .rows { max-height: 240px; overflow: auto; }
-  .row { display: grid; grid-template-columns: 18px 16px 54px 1fr; gap: 6px; align-items: start; padding: 5px 10px; border-top: 1px solid #2a2b2d; }
+  .row { display: grid; grid-template-columns: 18px 16px 66px 1fr; gap: 6px; align-items: start; padding: 5px 10px; border-top: 1px solid #2a2b2d; }
   .row input { margin: 2px 0 0; accent-color: #a8c7fa; }
   .row .st { text-align: center; cursor: pointer; border-radius: 4px; }
   .row .st:hover { background: #383a3d; }
@@ -129,6 +155,7 @@
   .row .note { display: block; font-size: 11.5px; }
   .chip { display: inline-block; background: #303d52; color: #c2d7fb; border-radius: 6px; padding: 0 5px; margin-right: 3px; font-size: 11.5px; }
   .chip.unknown { background: #4a3c1d; color: #fdd663; }
+  .chip.ref { background: #24402f; color: #a8dab5; }
   .s-sent { color: #81c995; } .s-skipped { color: #fdd663; } .s-error { color: #f28b82; } .s-running { color: #a8c7fa; } .s-filled { color: #a8c7fa; }
   details.settings { border: 1px solid #2d2f31; border-radius: 12px; padding: 8px 10px; }
   details.settings summary { cursor: pointer; font-weight: 600; }
@@ -156,6 +183,23 @@
   footer a:hover { text-decoration: underline; }
   .collapsed footer { display: none; }
   .muted { color: #9aa0a6; }
+  .tabs { flex: none; display: flex; gap: 4px; padding: 8px 14px 0; }
+  .tabs button { flex: 1; border-radius: 8px; background: transparent; border-color: transparent; color: #9aa0a6; }
+  .tabs button.on { background: #303d52; color: #c2d7fb; font-weight: 600; }
+  .collapsed .tabs { display: none; }
+  .view { display: flex; flex-direction: column; gap: 10px; }
+  .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .bar .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shots { max-height: 44vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+  .ghead { position: sticky; top: 0; z-index: 1; background: #1e1f20; padding: 2px 0; display: flex; gap: 6px; align-items: center; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .shot { position: relative; display: block; border: 2px solid transparent; border-radius: 10px; padding: 3px; background: #252628; cursor: pointer; min-width: 0; }
+  .shot.on { border-color: #a8c7fa; background: #303d52; }
+  .shot img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 7px; background: #131314; }
+  .shot input { position: absolute; top: 7px; left: 7px; margin: 0; accent-color: #a8c7fa; }
+  .shot .nm { display: block; font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shot .fact { display: block; font-size: 10.5px; line-height: 1.3; color: #9aa0a6; overflow-wrap: anywhere; }
+  .shot .d-done { color: #81c995; } .shot .d-error { color: #f28b82; } .shot .d-skip { color: #fdd663; } .shot .d-upscale, .shot .d-save { color: #a8c7fa; }
   .hidden { display: none !important; }
 </style>
 <div class="bye hidden" id="bye"></div>
@@ -165,7 +209,9 @@
     <button class="icon" id="toggle" title="Make small or big">–</button>
     <button class="icon" id="close" title="Close. The Flow Batch button in Chrome's toolbar opens it again">✕</button>
   </header>
+  <div class="tabs"><button id="tabMake">Make images</button><button id="tabGet">Download images</button></div>
   <div class="body">
+   <div class="view" id="viewMake">
     <div class="drop" id="drop">
       Drop .md or .txt prompt files here<br>
       <button id="browse">Choose files…</button>
@@ -191,8 +237,9 @@
           <div class="help">One per line: <b>name in Flow = other names in your files</b>. @names in a prompt are matched to these, ignoring capital letters.</div>
         </div>
         <label><input type="checkbox" id="detect"> If a prompt has no @names, add the characters whose names appear in its text</label>
-        <label>If a character isn't in Flow:
-          <select id="missing"><option value="skip">skip that prompt</option><option value="continue">send it without the character</option></select></label>
+        <label><input type="checkbox" id="refs"> If a prompt names an image file (like kitchen.png), attach that image from your Flow uploads</label>
+        <label>If a character or image isn't in Flow:
+          <select id="missing"><option value="skip">skip that prompt</option><option value="continue">send it without</option></select></label>
         <label><input type="checkbox" id="imageMode"> Switch Flow to Image mode before starting</label>
         <label>Resolution: <select id="resolution"><option value="">same as Flow</option><option>1k</option><option>2k</option></select> <span class="help">only some models have this</span></label>
         <label>Wait <input type="number" id="gap" min="0" max="600"> seconds from one send to the next</label>
@@ -203,8 +250,31 @@
         <div class="controls"><button class="small" id="forget">Clear all ✓ marks</button><button class="small" id="clearAll">Remove all files</button></div>
       </div>
     </details>
+   </div>
+   <div class="view hidden" id="viewGet">
+    <div class="bar">
+      <select id="dlFrom" class="grow" aria-label="Which images to show"><option value="mine">Images made from my prompt files</option><option value="all">All images in this project</option></select>
+      <button class="small" id="dlFind" title="Look for new images">↻</button>
+    </div>
+    <div class="bar"><button class="small" id="dlAll">Select all</button><button class="small" id="dlNewest" title="Only the newest image of every prompt">Newest of each</button><button class="small" id="dlNone">None</button><span class="muted grow" id="dlCount"></span></div>
+    <div class="shots" id="dlList"></div>
+    <div class="pics">
+      <label>Size
+        <select id="dlSize"><option value="original">original size</option><option value="2k">2K</option><option value="4k">4K</option></select></label>
+      <label>File
+        <select id="dlType"><option value="jpg">JPG (best)</option><option value="png">PNG (no loss)</option></select></label>
+      <label>If the file exists
+        <select id="dlThere"><option value="both">keep both</option><option value="skip">skip it</option><option value="replace">replace it</option></select></label>
+      <div class="help" id="dlHelp"></div>
+    </div>
+    <div class="bar"><button class="small" id="dlFolder">Choose folder…</button><span class="grow muted" id="dlFolderName"></span></div>
+   </div>
     <div id="confirm" class="confirm hidden"><div id="confirmText"></div><div class="btns"><button id="no">Cancel</button><button class="primary" id="yes">Continue</button></div></div>
-    <div class="controls">
+    <div class="controls hidden" id="getButtons">
+      <button class="primary" id="dlStart">⬇ Download</button>
+      <button id="dlStop">■ Stop</button>
+    </div>
+    <div class="controls" id="makeButtons">
       <button id="test" title="Put the first ticked prompt into Flow's prompt box without sending it">Test fill</button>
       <button class="primary" id="start">▶ Start</button>
       <button id="pause">⏸ Pause</button>
@@ -228,17 +298,20 @@
     return new Set(table().map((c) => c.flowName.toLowerCase()));
   }
 
+  const segments = (p) => P.buildSegments(p, table(), S.settings.detect, S.settings.refs);
+
   function rowHtml(fi, pi, p, known) {
-    const segs = P.buildSegments(p, table(), S.settings.detect);
+    const f = S.files[fi];
+    const segs = segments(p);
     const chips = segs
       .filter((s) => s.t === 'm')
-      .map((s) => `<span class="chip ${known.has(s.name.toLowerCase()) ? '' : 'unknown'}" title="${known.has(s.name.toLowerCase()) ? '' : 'Not in your Characters list; it will be looked up in Flow by this name'}">@${esc(s.name)}</span>`)
+      .map((s) => s.ref ? `<span class="chip ref" title="Reference image: the upload with this file name in your Flow project">📎 ${esc(s.name)}</span>` : `<span class="chip ${known.has(s.name.toLowerCase()) ? '' : 'unknown'}" title="${known.has(s.name.toLowerCase()) ? '' : 'Not in your Characters list; it will be looked up in Flow by this name'}">@${esc(s.name)}</span>`)
       .join('');
     const st = p.status || '';
     return `<div class="row" data-f="${fi}" data-p="${pi}">
       <input type="checkbox" data-act="tick" ${p.on ? 'checked' : ''}>
       <span class="st s-${st}" data-act="mark" title="${esc(st || 'waiting')}. Click to mark it ${st === 'sent' ? 'not sent' : 'sent'}">${ICON[st] || '○'}</span>
-      <span class="id" title="${esc(p.title || p.id)}">${esc(p.id)}</span>
+      <span class="id" title="${esc(p.title || p.id)}\nImage name: ${esc(P.downloadName(p, f.name))}">${esc(p.id)}</span>
       <span><span class="txt">${chips}${esc(P.promptPreview(segs, 140))}</span>${p.note ? `<span class="note s-${st}">${esc(p.note)}</span>` : ''}</span>
     </div>`;
   }
@@ -281,7 +354,7 @@
     const all = S.files.flatMap((f) => f.prompts);
     const sent = all.filter((p) => p.status === 'sent').length;
     $('badge').textContent = all.length ? `· ${sent}/${all.length}${S.running ? (S.paused ? ' · paused' : ' · running') : ''}` : '';
-    toolbarBadge(S.running ? (S.paused ? 'II' : String(S.left || '')) : '');
+    toolbarBadge(S.running ? (S.paused ? 'II' : String(S.left || '')) : D.running ? String(D.left || '') : '');
   }
 
   /** Text on the toolbar button, so you can follow a run with the panel closed. */
@@ -293,12 +366,14 @@
   }
 
   function renderControls() {
-    $('start').disabled = S.running;
-    $('test').disabled = S.running;
+    $('start').disabled = S.running || D.running;
+    $('test').disabled = S.running || D.running;
     $('pause').disabled = !S.running;
     $('stop').disabled = !S.running;
     $('pause').textContent = S.paused ? '▶ Resume' : '⏸ Pause';
     for (const id of ['count', 'countOther', 'ratio', 'agent', 'resolution', 'imageMode']) $(id).disabled = S.running;
+    for (const id of ['dlSize', 'dlType', 'dlThere', 'dlFrom', 'dlFind', 'dlFolder', 'dlAll', 'dlNewest', 'dlNone']) $(id).disabled = D.running;
+    renderDownloadButton();
     renderBadge();
   }
 
@@ -314,6 +389,8 @@
     const s = S.settings;
     $('chars').value = s.chars;
     $('detect').checked = s.detect;
+    $('refs').checked = s.refs;
+    for (const id of ['dlFrom', 'dlSize', 'dlType', 'dlThere']) $(id).value = s[id];
     $('missing').value = s.missing;
     $('imageMode').checked = s.imageMode;
     const listed = [...$('count').options].some((op) => op.value === s.count);
@@ -378,9 +455,10 @@
       const old = S.files.find((f) => f.name === file.name);
       const prev = new Map((old ? old.prompts : []).map((p) => [p.id, p]));
       const prompts = r.prompts.map((p) => {
-        const o = prev.get(p.id);
-        const status = o && o.status === 'sent' ? 'sent' : '';
-        return { ...p, status, note: status === 'sent' ? o.note || '' : '', on: status !== 'sent', made: (o && o.made) || 0 };
+        const o = prev.get(p.id) || {};
+        p.media = o.media;
+        const status = o.status === 'sent' ? 'sent' : '';
+        return { ...p, status, note: status === 'sent' ? o.note || '' : '', on: status !== 'sent', made: o.made || 0 };
       });
       const entry = { name: file.name, mode: r.mode, open: S.files.length === 0 && !old, prompts };
       if (old) S.files[S.files.indexOf(old)] = { ...entry, open: old.open };
@@ -431,15 +509,22 @@
     for (const s of segs) {
       if (S.stop) return { ok: false, reason: 'stopped' };
       if (s.t === 'm') {
-        const r = await F.addMention(s.name, { allowOther: true });
+        const shown = s.ref ? s.name : '@' + s.name;
+        const r = S.notThere.get(shown) || (await F.addMention(s.name, { allowOther: true, ref: s.ref }));
         if (!r.ok) {
-          missing.push(s.name);
-          if (S.settings.missing === 'skip') return { ok: true, missing, reason: r.reason };
-          if (!quiet) log(`  @${s.name}: ${r.reason}; sending without it.`, 'warn');
+          if (r.notThere) S.notThere.set(shown, r); // the next prompts of this run needn't search for it again
+          missing.push(shown);
+          if (S.settings.missing === 'skip') return { ok: true, missing, added, reason: r.reason };
+          if (!quiet) log(`  ${shown}: ${r.reason}; sending without it.`, 'warn');
         } else {
-          added.push(s.name);
-          if (r.kind !== 'character' && !quiet)
-            log(`  @${s.name}: no character with that name, so used the asset called "${s.name}".`, 'warn');
+          added.push(r.title);
+          if (quiet) continue;
+          if (r.kind === 'asset') log(`  ${shown}: no character with that name, so used the asset called "${r.title}".`, 'warn');
+          if (r.kind === 'reference') {
+            const same = r.title.toLowerCase() === s.name.toLowerCase();
+            log(`  Reference image ${s.name} attached${same ? '' : ` (called "${r.title}" in Flow)`}.`);
+            if (r.many > 1) log(`  Flow has ${r.many} images called ${r.title}; the first one it lists was used. Give them different names to be sure.`, 'warn');
+          }
         }
       } else if (!(await F.insertText(s.text))) {
         return { ok: false, retry: true, reason: "the text didn't go into Flow's prompt box properly" };
@@ -447,7 +532,7 @@
     }
     const chk = F.checkPrompt(added, segs.filter((s) => s.t === 'x').map((s) => s.text));
     if (!chk.ok) return { ok: false, retry: true, reason: chk.reason };
-    return { ok: true, missing };
+    return { ok: true, missing, added };
   }
 
   async function fillPrompt(segs) {
@@ -500,8 +585,8 @@
       if (!res.ok) return fail(res.reason);
       if (res.missing.length && S.settings.missing === 'skip') {
         await F.clearPrompt();
-        setStatus(it, 'skipped', `not found in Flow: @${res.missing.join(', @')}`);
-        log(`${label}: skipped, @${res.missing.join(', @')} not found in Flow.`, 'warn');
+        setStatus(it, 'skipped', `not found in Flow: ${res.missing.join(', ')}`);
+        log(`${label}: skipped, ${res.reason}.`, 'warn');
         return 'skipped';
       }
 
@@ -523,7 +608,7 @@
 
       // the prompt box can change while we wait: check it once more
       const again = F.checkPrompt(
-        segs.filter((s) => s.t === 'm' && !res.missing.includes(s.name)).map((s) => s.name),
+        res.added,
         segs.filter((s) => s.t === 'x').map((s) => s.text)
       );
       if (!again.ok) {
@@ -532,7 +617,7 @@
       }
 
       S.clickedAt = Date.now();
-      const before = { pending: F.pendingTiles(), tiles: F.imageTiles() };
+      const before = { pending: F.pendingTiles(), tiles: F.imageTiles(), ids: F.tileIds() };
       try {
         await F.clickGenerate();
       } catch (e) {
@@ -544,13 +629,14 @@
       if (took && agent) {
         setLine(`${pos}  the agent is working on ${label}`);
         agentRes = await F.waitForAgent(before, 10 * 60 * 1000, () => S.stop);
+        if (agentRes.made) rememberImages(it.p, before.ids, S.clickedAt);
       } else await sleep(took ? 1500 : 0);
 
       const msgs = F.toastsSince(S.clickedAt).map((t) => t.text);
       if (agentRes && agentRes.done && !agentRes.made && agentRes.reply) msgs.push(agentRes.reply);
       const busyMsg = msgs.find((t) => LIMIT_RE.test(t));
       if (busyMsg && attempt < 4 && !(agentRes && agentRes.made)) {
-        log(`${label}: Flow says "${busyMsg}". Waiting 60 s, then trying again.`, 'warn');
+        log(`${label}: Flow says "${noIcon(busyMsg)}". Waiting 60 s, then trying again.`, 'warn');
         await sleepUnlessStopped(60000, 'Flow asked to slow down. Retrying in');
         if (S.stop) return 'stopped';
         continue;
@@ -561,7 +647,7 @@
         return fail(`the agent made no image. It said: "${agentRes.reply || 'nothing'}"`);
       }
       const errMsg = msgs.find((t) => ERROR_RE.test(t));
-      if (errMsg) return fail(`Flow says "${errMsg}"`);
+      if (errMsg) return fail(`Flow says "${noIcon(errMsg)}"`);
       if (took) return 'sent';
       if (attempt < 2) {
         log(`${label}: Flow didn't start making it. Trying once more.`, 'warn');
@@ -571,10 +657,21 @@
     }
   }
 
+  /** The agent may reword a prompt, so its images are remembered by id for the download tab. */
+  function rememberImages(p, idsBefore, since) {
+    const isNew = (id) => {
+      if (idsBefore.includes(id)) return false;
+      const known = F.page('image', { id });
+      return !known || known.at * 1000 > since - 5000; // an old one that was only scrolled into view
+    };
+    const ids = F.tileIds().filter(isNew);
+    if (ids.length) p.media = [...new Set([...(p.media || []), ...ids])];
+  }
+
   const madeNote = (p) => (p.made && Number(S.settings.count) ? ` (${p.made} of ${S.settings.count} images sent)` : '');
 
   async function run(testOnly) {
-    if (S.running) return;
+    if (S.running || D.running) return;
     const items = queue();
     if (!items.length) {
       log('Nothing to send: tick some prompts that have no ✓ yet.', 'warn');
@@ -588,6 +685,7 @@
     S.stop = false;
     S.paused = false;
     S.left = items.length;
+    S.notThere.clear();
     renderControls();
     const { ratio, resolution, imageMode, agent: agentWish } = S.settings;
     const want = Number(S.settings.count) || 0;
@@ -612,7 +710,7 @@
         const label = `${it.f.name} · ${it.p.id}`;
         setStatus(it, 'running');
         setLine(`Test: filling ${label}`);
-        const segs = P.buildSegments(it.p, table(), S.settings.detect);
+        const segs = segments(it.p);
         if (agent) segs.unshift({ t: 'x', text: agentIntro(Math.min(want || 1, MAX_PER_SEND), ratio) });
         const res = await fillPrompt(segs);
         if (S.stop) setStatus(it, '', '');
@@ -621,8 +719,8 @@
           log(`${label}: ${res.reason}`, 'err');
         } else if (res.missing.length && S.settings.missing === 'skip') {
           await F.clearPrompt();
-          setStatus(it, 'skipped', `not found in Flow: @${res.missing.join(', @')}`);
-          log(`${label}: @${res.missing.join(', @')} not found in Flow.`, 'warn');
+          setStatus(it, 'skipped', `not found in Flow: ${res.missing.join(', ')}`);
+          log(`${label}: ${res.reason}.`, 'warn');
         } else {
           setStatus(it, 'filled', 'filled into Flow and checked, not sent');
           log(`${label}: filled into Flow's prompt box and checked. Look at it, then press Start to send everything.`, 'ok');
@@ -686,7 +784,7 @@
             info = await configure({ count: parts[part] });
             perSend = info.perPrompt;
           }
-          const segs = P.buildSegments(it.p, table(), S.settings.detect);
+          const segs = segments(it.p);
           if (agent) segs.unshift({ t: 'x', text: agentIntro(perSend, ratio) });
           const pos = `${k + 1}/${items.length}${parts.length > 1 ? ` (part ${part + 1}/${parts.length})` : ''}`;
           const result = await sendOnce(it, segs, perSend, agent, label, pos);
@@ -736,7 +834,233 @@
     }
   }
 
+  // ------------------------------------------------------------ the download tab
+
+  /** Reads Flow's list of images and finds the prompt behind each one. */
+  function findImages() {
+    const say = (t) => {
+      D.images = [];
+      D.empty = [];
+      $('dlList').innerHTML = `<div class="help muted">${esc(t)}</div>`;
+      renderDownloadButton();
+    };
+    const mine = S.settings.dlFrom === 'mine';
+    const hello = F.page('hello');
+    if (!hello) return say('Reload this Flow page once (F5), so that Flow Batch can read the list of images.');
+    if (!F.projectId()) return say('Open a Flow project to see its images.');
+    if (mine && !S.files.length) return say('Add your prompt file in the "Make images" tab first; the images are matched to its prompts. Or choose "All images in this project" above.');
+    const prompts = S.files.flatMap((f, fi) =>
+      f.prompts.map((p, pi) => {
+        const segs = segments(p);
+        return { key: `${fi}:${pi}`, parts: segs.map((s) => s.name || s.text), texts: segs.filter((s) => s.t === 'x').map((s) => s.text), media: p.media };
+      })
+    );
+    const list = F.page('images', { project: F.projectId(), prompts, onlyMatched: mine });
+    D.seen = seenNow();
+    D.total = list.total;
+    if (!list.total) return say('No images found in this project yet. A big project needs a few seconds to load; if nothing appears, press F5.');
+    const order = (i) => (i.key == null ? [1e9, 0] : i.key.split(':').map(Number));
+    for (const i of list.images) {
+      const [fi, pi] = order(i);
+      const f = S.files[fi];
+      i.file = f ? f.name : '';
+      i.name = f ? P.downloadName(f.prompts[pi], f.name) : P.safeFileName(P.stem(i.title.replace(/…/g, '')));
+    }
+    if (mine)
+      list.images.sort((a, b) => {
+        const [x, y] = [order(a), order(b)];
+        return x[0] - y[0] || x[1] - y[1] || a.at - b.at;
+      });
+    D.images = list.images;
+    const have = new Set(list.images.map((i) => i.key));
+    D.empty = mine
+      ? S.files.map((f, fi) => ({ file: f.name, names: f.prompts.filter((p, pi) => !have.has(`${fi}:${pi}`)).map((p) => P.downloadName(p, f.name)) }))
+      : [];
+    D.show = Math.max(D.show, PAGE);
+    renderImages();
+  }
+
+  const seenNow = () => {
+    const h = F.page('hello');
+    return h ? `${F.projectId()} ${h.media} ${h.flows}` : '';
+  };
+
+  const STATE = { wait: 'waiting', upscale: 'Flow is making it…', save: 'saving…' };
+
+  function shotHtml(i) {
+    const r = D.result.get(i.id);
+    const on = D.chosen.has(i.id);
+    const date = new Date(i.at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    return `<label class="shot ${on ? 'on' : ''}" data-id="${i.id}" title="${esc(`${i.name}\n${i.title}\n${i.w}×${i.h}, made ${date}`)}">
+      <img loading="lazy" alt="" src="${DL.PICTURES}${i.tokens[0]}=s200-rw"><input type="checkbox" ${on ? 'checked' : ''} ${D.running ? 'disabled' : ''}>
+      <span class="nm">${esc(i.name)}</span><span class="fact ${r ? 'd-' + r.state : ''}">${esc(r ? r.note || STATE[r.state] || '' : `${i.w}×${i.h}`)}</span></label>`;
+  }
+
+  function renderImages() {
+    const html = [];
+    const drawn = D.images.slice(0, D.show);
+    const files = S.settings.dlFrom === 'mine' ? S.files.map((f) => f.name) : [null];
+    for (const file of files) {
+      const shots = file == null ? drawn : drawn.filter((i) => i.file === file);
+      const empty = (D.empty.find((e) => e.file === file) || { names: [] }).names;
+      if (!shots.length && !empty.length) continue;
+      if (file != null) html.push(`<div class="ghead"><span class="fname">${esc(file)}</span><span class="fmeta">${D.images.filter((i) => i.file === file).length} images</span></div>`);
+      html.push(`<div class="grid">${shots.map(shotHtml).join('')}</div>`);
+      if (empty.length) html.push(`<div class="help muted">No image in this project for ${empty.length} prompt(s): ${esc(empty.slice(0, 30).join(', '))}${empty.length > 30 ? '…' : ''}</div>`);
+    }
+    if (D.images.length > D.show) html.push(`<button class="small" id="dlMore">Show ${Math.min(PAGE, D.images.length - D.show)} more (${D.images.length - D.show} left)</button>`);
+    $('dlList').innerHTML = html.join('');
+    renderDownloadButton();
+  }
+
+  function updateShot(id) {
+    const el = $('dlList').querySelector(`.shot[data-id="${id}"]`);
+    const i = D.images.find((x) => x.id === id);
+    if (el && i) el.outerHTML = shotHtml(i);
+  }
+
+  const chosenImages = () => D.images.filter((i) => D.chosen.has(i.id));
+
+  function renderDownloadButton() {
+    const chosen = chosenImages();
+    const size = S.settings.dlSize;
+    const make = chosen.filter((i) => !DL.readyVersion(i, size)).length;
+    $('dlCount').textContent = D.images.length ? `${chosen.length} of ${D.images.length} selected` : '';
+    $('dlStart').textContent = `⬇ Download${chosen.length ? ` ${chosen.length} in ${DL.SIZES[size].label}` : ''}`;
+    $('dlStart').disabled = !chosen.length || D.running || S.running;
+    $('dlStop').disabled = !D.running;
+    const help = [];
+    if (make) help.push(`Flow has to make the ${DL.SIZES[size].label} version of ${make} first. It opens one image after another for that, so leave this Flow tab alone meanwhile; you can minimize it.`);
+    if (S.settings.dlType === 'png' && size === '4k') help.push('4K PNG files are big: 12 MB or more each.');
+    help.push('Every file is opened and its real pixels are counted before it is saved.');
+    $('dlHelp').textContent = help.join(' ');
+    $('dlFolderName').textContent = !DL.canPickFolder() ? "Chrome's Downloads folder" : D.dir ? `Saving into “${D.dir.name}”` : 'Asked when you press Download';
+  }
+
+  async function chooseFolder() {
+    try {
+      const dir = await DL.pickFolder();
+      if (dir) D.dir = dir;
+      renderDownloadButton();
+      return dir;
+    } catch (e) {
+      log(`Couldn't use that folder: ${e.message}`, 'err');
+      return null;
+    }
+  }
+
+  async function download() {
+    if (S.running || D.running) return;
+    const chosen = chosenImages();
+    if (!chosen.length) return;
+    if (DL.canPickFolder()) {
+      if (!D.dir && !(await chooseFolder())) return;
+      if (!(await DL.mayWrite(D.dir).catch(() => false))) return log(`Chrome didn't allow saving into “${D.dir.name}”. Press Download again and allow it, or choose another folder.`, 'warn');
+    }
+    const { dlSize: size, dlType: type, dlThere: ifThere } = S.settings;
+    const names = DL.numberNames(chosen.map((i) => i.name));
+    const items = chosen.map((image, n) => ({ image, name: names[n], id: image.id }));
+    const label = DL.SIZES[size].label;
+    D.running = true;
+    D.stop = false;
+    D.left = items.length;
+    D.result.clear();
+    renderControls();
+    renderImages();
+    let controlling = false;
+    let count = { done: 0, skipped: 0, failed: 0 };
+    const progress = () => setLine(`Downloading in ${label}: ${items.length - D.left} of ${items.length}`);
+    progress();
+    log(`Downloading ${items.length} image(s) in ${label}${D.dir ? ` into “${D.dir.name}”` : ''}.`, 'ok');
+    try {
+      if (chosen.some((i) => !DL.readyVersion(i, size))) {
+        await F.startControl(); // keeps the tab awake in a minimized window
+        controlling = true;
+      }
+      count = await DL.run(items, {
+        size,
+        type,
+        ifThere,
+        dir: D.dir,
+        stopped: () => D.stop,
+        okToPay: (credits, n) => askConfirm(`Flow asks ${credits} credits for every ${label} image: about ${credits * n} credits for ${n}. Continue?`),
+        log,
+        onState(it, state, note) {
+          D.result.set(it.id, { state, note });
+          if (state === 'done' || state === 'skip') D.chosen.delete(it.id); // what stays selected still has to be downloaded
+          if (state === 'done' || state === 'skip' || state === 'error') D.left--;
+          updateShot(it.id);
+          renderBadge();
+          progress();
+        },
+      });
+    } catch (e) {
+      log(e.message || String(e), 'err');
+    } finally {
+      if (controlling) await F.stopControl();
+      const left = items.length - count.done - count.skipped;
+      for (const [id, r] of D.result) if (STATE[r.state]) D.result.delete(id);
+      D.running = false;
+      D.left = 0;
+      renderControls();
+      renderImages();
+      const text = `${D.stop ? 'Stopped' : 'Download finished'}: ${count.done} of ${items.length} saved${count.done ? `, each one checked to be ${label}` : ''}${count.skipped ? `, ${count.skipped} skipped` : ''}${left ? `. ${left} not saved; they are still selected, so press Download to try them again` : ''}.`;
+      log(text, left ? 'warn' : 'ok');
+      setLine(text);
+      if (S.closed) toolbarBadge(left ? '!' : '✓');
+    }
+  }
+
+  function showTab(tab) {
+    S.tab = tab;
+    $('viewMake').classList.toggle('hidden', tab !== 'make');
+    $('makeButtons').classList.toggle('hidden', tab !== 'make');
+    $('viewGet').classList.toggle('hidden', tab !== 'get');
+    $('getButtons').classList.toggle('hidden', tab !== 'get');
+    $('tabMake').classList.toggle('on', tab === 'make');
+    $('tabGet').classList.toggle('on', tab === 'get');
+    if (!S.running && !D.running) setLine('');
+    if (tab === 'get' && !D.running) findImages();
+  }
+
   // ------------------------------------------------------------ events
+
+  $('tabMake').onclick = () => (showTab('make'), save());
+  $('tabGet').onclick = () => (showTab('get'), save());
+  $('dlFind').onclick = findImages;
+  $('dlFolder').onclick = chooseFolder;
+  $('dlStart').onclick = download;
+  $('dlStop').onclick = () => {
+    D.stop = true;
+    log('Stopping after the files that are being saved…', 'warn');
+  };
+  const choose = (images) => {
+    D.chosen = new Set(images.map((i) => i.id));
+    renderImages();
+  };
+  $('dlAll').onclick = () => choose(D.images);
+  $('dlNone').onclick = () => choose([]);
+  $('dlNewest').onclick = () => {
+    const newest = new Map();
+    for (const i of D.images) {
+      const k = i.key == null ? i.id : i.key;
+      if (!newest.has(k) || newest.get(k).at < i.at) newest.set(k, i);
+    }
+    choose([...newest.values()]);
+  };
+  $('dlList').addEventListener('change', (e) => {
+    const el = e.target.closest('.shot');
+    if (!el) return;
+    if (e.target.checked) D.chosen.add(el.dataset.id);
+    else D.chosen.delete(el.dataset.id);
+    el.classList.toggle('on', e.target.checked);
+    renderDownloadButton();
+  });
+  $('dlList').addEventListener('click', (e) => {
+    if (e.target.id !== 'dlMore') return;
+    D.show += PAGE;
+    renderImages();
+  });
 
   const wrap = shadow.querySelector('.wrap');
 
@@ -876,12 +1200,15 @@
   const bindSetting = (id, key, read) =>
     $(id).addEventListener('change', () => {
       S.settings[key] = read($(id));
-      if (key === 'chars' || key === 'detect') renderFiles();
+      if (key === 'chars' || key === 'detect' || key === 'refs') renderFiles();
+      if (key === 'dlFrom') findImages();
+      if (key === 'dlSize' || key === 'dlType') renderDownloadButton();
       save();
     });
   bindSetting('chars', 'chars', (el) => el.value);
   bindSetting('detect', 'detect', (el) => el.checked);
-  bindSetting('missing', 'missing', (el) => el.value);
+  bindSetting('refs', 'refs', (el) => el.checked);
+  for (const id of ['missing', 'dlFrom', 'dlSize', 'dlType', 'dlThere']) bindSetting(id, id, (el) => el.value);
   bindSetting('imageMode', 'imageMode', (el) => el.checked);
   bindSetting('ratio', 'ratio', (el) => el.value);
   bindSetting('agent', 'agent', (el) => el.value);
@@ -931,7 +1258,10 @@
     log('Stopping…', 'warn');
   };
 
-  F.watchToasts((t) => log(`Flow says: ${t.text}`, ERROR_RE.test(t.text) || LIMIT_RE.test(t.text) ? 'warn' : ''));
+  F.watchToasts((t) => {
+    if (D.running && /upscal/i.test(t.text)) return; // the download reports every image itself
+    log(`Flow says: ${t.say}`, ERROR_RE.test(t.text) || LIMIT_RE.test(t.text) ? 'warn' : '');
+  });
 
   // Cancel was pressed on Chrome's "Flow Batch started debugging this browser" bar.
   try {
@@ -939,6 +1269,10 @@
       if (!msg) return;
       if (msg.type === 'fb-toggle') return setClosed(!S.closed);
       if (msg.type === 'fb-open') return setClosed(false);
+      if (msg.type === 'fb-detached' && D.running) {
+        D.stop = true;
+        return log("Stopping the download: Chrome's debugging bar was closed.", 'warn');
+      }
       if (msg.type !== 'fb-detached' || !S.running) return;
       S.stop = true;
       S.paused = false;
@@ -957,6 +1291,7 @@
       S.collapsed = !!saved.collapsed;
       S.closed = !!saved.closed;
       S.pos = saved.pos || null;
+      S.tab = saved.tab === 'get' ? 'get' : 'make';
       S.files.forEach((f) => f.prompts.forEach((p) => p.status === 'running' && (p.status = '')));
     }
     try {
@@ -971,9 +1306,16 @@
     const mount = () => document.body && !document.getElementById(F.HOST_ID) && document.body.appendChild(host);
     mount();
     renderWindow();
+    showTab(S.tab);
+    D.dir = await DL.lastFolder();
+    renderDownloadButton();
     setInterval(() => {
       mount();
-      if (!S.running) setLine(F.onProjectPage() ? (queue().length ? `Ready: ${queue().length} prompt(s) ticked.` : 'Add a prompt file to begin.') : 'Open a Flow project to send prompts.');
+      if (S.tab === 'get') {
+        if (!D.running && !S.closed && !S.collapsed && D.seen !== seenNow()) findImages(); // new images arrived
+        return;
+      }
+      if (!S.running && !D.running) setLine(F.onProjectPage() ? (queue().length ? `Ready: ${queue().length} prompt(s) ticked.` : 'Add a prompt file to begin.') : 'Open a Flow project to send prompts.');
     }, 1500);
   })();
 })();

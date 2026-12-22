@@ -16,7 +16,7 @@ function check(name, fn) {
     console.log('  FAIL ' + name + '\n       ' + e.message.split('\n').join('\n       '));
   }
 }
-const show = (segs) => segs.map((s) => (s.t === 'm' ? '[@' + s.name + ']' : JSON.stringify(s.text))).join(' ');
+const show = (segs) => segs.map((s) => (s.t === 'm' ? (s.ref ? '[image ' : '[@') + s.name + ']' : JSON.stringify(s.text))).join(' ');
 
 console.log('Hand-made examples');
 const table = P.parseCharacterTable('Gordol = gordol, گردول\nGordolak = gordolak, گردولک\n');
@@ -72,6 +72,53 @@ check('code blocks: video prompts are skipped', () => {
   assert.strictEqual(r.mode, 'code');
   assert.strictEqual(r.prompts.length, 1);
   assert.strictEqual(r.prompts[0].title, 'A');
+});
+
+const first = (md, refs) => show(P.buildSegments(P.parseFile(md).prompts[0], table, true, refs));
+
+check('an image named in the prompt becomes a reference, once, where it is named', () => {
+  assert.strictEqual(first('@Gordol\nHe cooks in the room from `kitchen.png`. Keep the light of kitchen.png.'), '[@Gordol] "\\nHe cooks in the room from " [image kitchen.png] ". Keep the light of kitchen.png."');
+  assert.strictEqual(first('@kitchen.png @Gordol a man running'), '[image kitchen.png] [@Gordol] "a man running"');
+  assert.strictEqual(first('Same room as in "my old kitchen.webp", at night'), '"Same room as in " [image my old kitchen.webp] ", at night"');
+  assert.strictEqual(first('In the style of refs/style-1.jpeg'), '"In the style of " [image style-1.jpeg]');
+});
+
+check('a reference does not stop characters from being found by name, and Gordol.png is not Gordol', () => {
+  assert.strictEqual(first('Gordol sits in front of wall.jpg'), '[@Gordol] "Gordol sits in front of " [image wall.jpg]');
+  assert.strictEqual(first('A cat next to Gordol.png'), '"A cat next to " [image Gordol.png]');
+});
+
+check('names of the result and web addresses are not references', () => {
+  assert.strictEqual(first('A cat. Save it as cat.jpg. Seen on https://a.com/x/cat.png'), '"A cat. Save it as cat.jpg. Seen on https://a.com/x/cat.png"');
+  const own = '**IMAGE PROMPT · S09** (already generated as `S09.jpg`; use this only to regenerate)\n```\n@Gordol\nHe runs.\n```\n';
+  assert.strictEqual(first(own), '[@Gordol] "\\nHe runs."');
+});
+
+check('the line above an IMAGE PROMPT block can ask for a reference', () => {
+  const md = '**IMAGE PROMPT · S26-END** (the last frame; attach `S26-START.jpg` as a reference)\n```text\n@Gordol (attached ingredient)\n@Gordolak (attached ingredient)\n\nHe lands.\n```\n';
+  assert.strictEqual(first(md), '[@Gordol] [@Gordolak] [image S26-START.jpg] "\\nHe lands."');
+});
+
+check('references switched off: plain text', () => assert.strictEqual(first('Use @wall.jpg, keep the pose', false), '"Use wall.jpg, keep the pose"'));
+
+check('images are saved under the name the prompt has in its file', () => {
+  const names = (md, file) => P.parseFile(md).prompts.map((p) => P.downloadName(p, file || 'my reel.md'));
+  const block = (label) => `**IMAGE PROMPT · ${label}**\n\`\`\`\na cat\n\`\`\`\n`;
+  assert.deepStrictEqual(names(block('S26-END') + block('S01 · FIRST FRAME') + block('S01 · LAST FRAME')), ['S26-END', 'S01 FIRST FRAME', 'S01 LAST FRAME']);
+  assert.deepStrictEqual(names('### S01a · Weight: training\n```\na cat\n```\n### Kitchen: at night?\n```\na dog\n```\n'), ['S01a', 'Kitchen- at night']);
+  assert.deepStrictEqual(names('a cat\n\na dog'), ['my reel-001', 'my reel-002']);
+});
+
+check('a name in plain words after IMAGE PROMPT counts too', () => {
+  const names = (md) => P.parseFile(md).prompts.map((p) => P.downloadName(p, 'my reel.md'));
+  const block = (label) => `**IMAGE PROMPT${label}**\n\`\`\`\na cat\n\`\`\`\n`;
+  assert.deepStrictEqual(names('### Garden\n' + block(' · TREE-HOUSE') + block(' · Pond at night') + block(': `kitchen.png`')), ['TREE-HOUSE', 'Pond at night', 'kitchen']);
+  assert.deepStrictEqual(names('### S01\n' + block(' · first frame') + block(' · last frame')), ['S01 first frame', 'S01 last frame']);
+  // the same words above several prompts are no name, and "Image prompt A" is only a letter
+  assert.deepStrictEqual(names('### Garden\n' + block(' · Google Flow') + '### Kitchen\n' + block(' · Google Flow')), ['Garden', 'Kitchen']);
+  assert.deepStrictEqual(names('### S02\n' + block(' A (first frame)') + block(' B (last frame)')), ['S02-A', 'S02-B']);
+  // a prompt called "Kitchen" can still use kitchen.png
+  assert.deepStrictEqual(P.parseFile('**IMAGE PROMPT · Kitchen**\n```\nLike kitchen.png, but at night.\n```\n').prompts[0].segs.filter((s) => s.ref).map((s) => s.name), ['kitchen.png']);
 });
 
 const reels = process.argv[2] || '';
