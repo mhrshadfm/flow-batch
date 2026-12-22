@@ -1,0 +1,20 @@
+# Release archives belong on the Releases page, not in the source
+*.zip
+*.crx
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Tools and editors
+node_modules/
+.vscode/
+.idea/
+.claude/
+
+# System files
+.DS_Store
+Thumbs.db
+Desktop.ini
