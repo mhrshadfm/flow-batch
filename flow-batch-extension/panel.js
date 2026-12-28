@@ -10,9 +10,10 @@
   const P = globalThis.FlowBatchParser;
   const F = globalThis.FlowDriver;
   const DL = globalThis.FlowDownload;
+  const GM = globalThis.FlowGemini;
   const sleep = F.sleep;
 
-  const LIMIT_RE = /(limit|too many|at a time|concurrent|quota|slow down|try again later|please wait|unusual)/i;
+  const LIMIT_RE = /(limit|too many|at a time|concurrent|quota|slow down|try again later|please wait|too quickly)/i;
   const noIcon = (text) => text.replace(/^(error|warning|info)\s+(?=\S)/, '');
   const ERROR_RE = /(fail|error|couldn.?t|could not|unable|policy|violat|blocked|not allowed|isn.?t allowed)/i;
 
@@ -34,6 +35,12 @@
     dlSize: '4k', // 'original' | '2k' | '4k'
     dlType: 'jpg', // 'jpg' | 'png'
     dlThere: 'both', // a file with that name exists: 'both' | 'skip' | 'replace'
+    engine: 'flow', // who makes the images: 'flow' = this Flow page, 'gemini' = Google's paid API (gemini.js)
+    gModel: Object.keys(GM.MODELS)[0],
+    gSize: '1K', // '1K' | '2K' | '4K'
+    gRatio: '', // '' = the model decides
+    gCount: 1,
+    gType: 'jpg', // 'jpg' | 'png'
   };
 
   const MAX_PER_SEND = 4; // Flow's own limit (x4)
@@ -58,6 +65,8 @@
     running: false,
     paused: false,
     stop: false,
+    hasKey: false, // is a Gemini key saved? The key itself never comes here
+    pictures: null, // folder handle for Gemini mode: characters and reference images
     line: '',
     log: [],
   };
@@ -82,6 +91,7 @@
 
   const KEY = 'flowBatch.v1';
   const OPEN_NEXT = 'flowBatch.openNext'; // set by background.js: open the panel when the page has loaded
+  const HAS_KEY = 'flowBatch.geminiKey'; // set by key-store.js: true when a Gemini key is saved
   const hasChromeStorage = () => typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
   async function load() {
     try {
@@ -168,7 +178,8 @@
   .pics { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
   .pics label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #9aa0a6; min-width: 0; }
   .pics select, .pics input { width: 100%; font-size: 13px; }
-  .pics .help { grid-column: 1 / -1; color: #9aa0a6; font-size: 12px; }
+  .pics .two { grid-column: span 2; }
+  .pics .help, .pics .bar { grid-column: 1 / -1; color: #9aa0a6; font-size: 12px; }
   select:disabled, input:disabled { opacity: .5; }
   .bye { position: fixed; top: 16px; right: 16px; z-index: 2147483000; max-width: 320px; background: #303134; color: #e3e3e3; border: 1px solid #5f6368;
     border-radius: 12px; padding: 10px 14px; font: 13px/1.4 "Google Sans", Roboto, "Segoe UI", system-ui, sans-serif; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
@@ -218,7 +229,25 @@
       <input type="file" id="file" multiple accept=".md,.markdown,.txt,text/markdown,text/plain" class="hidden">
     </div>
     <div id="files"></div>
-    <div class="pics">
+    <div class="bar"><label for="engine">Make images with</label>
+      <select id="engine" class="grow"><option value="flow">Google Flow</option><option value="gemini">Gemini API (paid)</option></select>
+      <button class="small gemOnly" id="gKey" title="Opens a separate page where you save your own key from Google">Gemini key</button></div>
+    <div class="pics gemOnly" id="picsGemini">
+      <label class="two">Model
+        <select id="gModel">${Object.entries(GM.MODELS).map(([id, m]) => `<option value="${id}">${m.label}</option>`).join('')}</select></label>
+      <label>File
+        <select id="gType"><option value="jpg">JPG</option><option value="png">PNG (no loss)</option></select></label>
+      <label>Size
+        <select id="gSize"><option>1K</option><option>2K</option><option>4K</option></select></label>
+      <label>Shape
+        <select id="gRatio"><option value="">automatic</option>${RATIOS.map(([r, n]) => `<option value="${r}">${r} ${n}</option>`).join('')}</select></label>
+      <label>Images per prompt
+        <input type="number" id="gCount" min="1" max="${MAX_IMAGES}"></label>
+      <div class="bar"><button class="small" id="gPictures" title="Gordol.png is @Gordol, and kitchen.png is the image that a prompt calls kitchen.png">Pictures folder…</button><span class="grow" id="gPicturesName"></span></div>
+      <div class="bar"><button class="small" id="gSave">Save into…</button><span class="grow" id="gSaveName"></span></div>
+      <div class="help" id="gHelp"></div>
+    </div>
+    <div class="pics flowOnly">
       <label>Images per prompt
         <select id="count"><option value="">same as Flow</option><option>1</option><option>2</option><option>3</option><option>4</option><option>8</option><option>12</option><option>16</option><option value="other">other number…</option></select>
         <input type="number" id="countOther" class="hidden" min="1" max="${MAX_IMAGES}" aria-label="Number of images per prompt"></label>
@@ -234,16 +263,16 @@
         <div>
           <div>Characters</div>
           <textarea id="chars" spellcheck="false" placeholder="Luna = luna, لونا&#10;Max = max, maxi"></textarea>
-          <div class="help">One per line: <b>name in Flow = other names in your files</b>. @names in a prompt are matched to these, ignoring capital letters.</div>
+          <div class="help">One per line: <b>name <span class="flowOnly">in Flow</span><span class="gemOnly">of the picture</span> = other names in your files</b>. @names in a prompt are matched to these, ignoring capital letters.</div>
         </div>
         <label><input type="checkbox" id="detect"> If a prompt has no @names, add the characters whose names appear in its text</label>
-        <label><input type="checkbox" id="refs"> If a prompt names an image file (like kitchen.png), attach that image from your Flow uploads</label>
-        <label>If a character or image isn't in Flow:
+        <label><input type="checkbox" id="refs"> If a prompt names an image file (like kitchen.png), attach that image from <span class="flowOnly">your Flow uploads</span><span class="gemOnly">the pictures folder</span></label>
+        <label><span class="flowOnly">If a character or image isn't in Flow:</span><span class="gemOnly">If a picture isn't in the folder:</span>
           <select id="missing"><option value="skip">skip that prompt</option><option value="continue">send it without</option></select></label>
-        <label><input type="checkbox" id="imageMode"> Switch Flow to Image mode before starting</label>
-        <label>Resolution: <select id="resolution"><option value="">same as Flow</option><option>1k</option><option>2k</option></select> <span class="help">only some models have this</span></label>
-        <label>Wait <input type="number" id="gap" min="0" max="600"> seconds from one send to the next</label>
-        <label>At most <input type="number" id="maxBusy" min="1" max="20"> sends generating at once (agent on: always 1)</label>
+        <label class="flowOnly"><input type="checkbox" id="imageMode"> Switch Flow to Image mode before starting</label>
+        <label class="flowOnly">Resolution: <select id="resolution"><option value="">same as Flow</option><option>1k</option><option>2k</option></select> <span class="help">only some models have this</span></label>
+        <label class="flowOnly">Wait <input type="number" id="gap" min="0" max="600"> seconds from one send to the next</label>
+        <label class="flowOnly">At most <input type="number" id="maxBusy" min="1" max="20"> sends generating at once (agent on: always 1)</label>
         <label>Split files into prompts: <select id="split">
           <option value="auto">automatic</option><option value="image-blocks">IMAGE PROMPT blocks</option>
           <option value="code">code blocks</option><option value="paragraphs">blank line between prompts</option><option value="lines">one prompt per line</option></select></label>
@@ -300,12 +329,14 @@
 
   const segments = (p) => P.buildSegments(p, table(), S.settings.detect, S.settings.refs);
 
+  const gemini = () => S.settings.engine === 'gemini';
+
   function rowHtml(fi, pi, p, known) {
     const f = S.files[fi];
     const segs = segments(p);
     const chips = segs
       .filter((s) => s.t === 'm')
-      .map((s) => s.ref ? `<span class="chip ref" title="Reference image: the upload with this file name in your Flow project">📎 ${esc(s.name)}</span>` : `<span class="chip ${known.has(s.name.toLowerCase()) ? '' : 'unknown'}" title="${known.has(s.name.toLowerCase()) ? '' : 'Not in your Characters list; it will be looked up in Flow by this name'}">@${esc(s.name)}</span>`)
+      .map((s) => s.ref ? `<span class="chip ref" title="Reference image: the ${gemini() ? 'file with this name in your pictures folder' : 'upload with this file name in your Flow project'}">📎 ${esc(s.name)}</span>` : `<span class="chip ${known.has(s.name.toLowerCase()) ? '' : 'unknown'}" title="${known.has(s.name.toLowerCase()) ? '' : `Not in your Characters list; it will be looked up in ${gemini() ? 'your pictures folder' : 'Flow'} by this name`}">@${esc(s.name)}</span>`)
       .join('');
     const st = p.status || '';
     return `<div class="row" data-f="${fi}" data-p="${pi}">
@@ -353,6 +384,7 @@
   function renderBadge() {
     const all = S.files.flatMap((f) => f.prompts);
     const sent = all.filter((p) => p.status === 'sent').length;
+    renderGeminiHelp();
     $('badge').textContent = all.length ? `· ${sent}/${all.length}${S.running ? (S.paused ? ' · paused' : ' · running') : ''}` : '';
     toolbarBadge(S.running ? (S.paused ? 'II' : String(S.left || '')) : D.running ? String(D.left || '') : '');
   }
@@ -373,8 +405,46 @@
     $('pause').textContent = S.paused ? '▶ Resume' : '⏸ Pause';
     for (const id of ['count', 'countOther', 'ratio', 'agent', 'resolution', 'imageMode']) $(id).disabled = S.running;
     for (const id of ['dlSize', 'dlType', 'dlThere', 'dlFrom', 'dlFind', 'dlFolder', 'dlAll', 'dlNewest', 'dlNone']) $(id).disabled = D.running;
+    for (const id of ['engine', 'gModel', 'gSize', 'gRatio', 'gCount', 'gType', 'gPictures', 'gSave']) $(id).disabled = S.running;
     renderDownloadButton();
     renderBadge();
+  }
+
+  /** Shows the fields of Flow or of the Gemini API. The other ones keep their values. */
+  function renderEngine() {
+    const s = S.settings;
+    const on = gemini();
+    for (const el of shadow.querySelectorAll('.flowOnly')) el.classList.toggle('hidden', on);
+    for (const el of shadow.querySelectorAll('.gemOnly')) el.classList.toggle('hidden', !on);
+    $('engine').value = s.engine;
+    $('test').textContent = on ? 'Check' : 'Test fill';
+    $('test').title = on ? 'Look for all pictures and count the cost, without sending anything' : "Put the first ticked prompt into Flow's prompt box without sending it";
+    const model = GM.MODELS[s.gModel] || Object.values(GM.MODELS)[0];
+    for (const op of $('gSize').options) op.disabled = !model.price[op.value];
+    for (const op of $('gRatio').options) op.disabled = !!op.value && !model.ratios.includes(op.value);
+    for (const id of ['gModel', 'gSize', 'gRatio', 'gCount', 'gType']) $(id).value = s[id];
+    renderGeminiHelp();
+  }
+
+  const geminiPrice = () => GM.MODELS[S.settings.gModel].price[S.settings.gSize];
+  /** Images still to make for the ticked prompts, and what Google charges for them. */
+  function geminiPlan() {
+    const list = queue();
+    const images = list.reduce((n, it) => n + imagesLeft(it.p, S.settings.gCount), 0);
+    return { prompts: list.length, images, cost: GM.dollars(images * geminiPrice()) };
+  }
+
+  function renderGeminiHelp() {
+    if (!gemini()) return;
+    const { prompts, images, cost } = geminiPlan();
+    const help = [`${GM.dollars(geminiPrice())} for one image.`];
+    if (images) help.push(`${prompts} ticked prompt(s) = ${images} image(s), about ${cost}.`);
+    help.push('Google charges your key for this, not your Flow credits.');
+    if (!S.hasKey) help.unshift('Press “Gemini key” first to save your own key.');
+    $('gHelp').textContent = help.join(' ');
+    $('gKey').textContent = S.hasKey ? 'Gemini key ✓' : 'Gemini key';
+    $('gPicturesName').textContent = !DL.canPickFolder() ? "This browser can't open folders" : S.pictures ? `“${S.pictures.name}”: characters and reference images` : 'Characters and reference images, by file name';
+    $('gSaveName').textContent = $('dlFolderName').textContent;
   }
 
   function renderPicsHelp() {
@@ -404,6 +474,7 @@
     $('maxBusy').value = s.maxBusy;
     $('split').value = s.split;
     renderPicsHelp();
+    renderEngine();
   }
 
   function setLine(t) {
@@ -428,6 +499,7 @@
     return new Promise((resolve) => {
       $('confirmText').textContent = text;
       $('confirm').classList.remove('hidden');
+      $('confirm').scrollIntoView({ block: 'nearest' });
       const done = (v) => {
         $('confirm').classList.add('hidden');
         $('yes').onclick = $('no').onclick = null;
@@ -634,6 +706,8 @@
 
       const msgs = F.toastsSince(S.clickedAt).map((t) => t.text);
       if (agentRes && agentRes.done && !agentRes.made && agentRes.reply) msgs.push(agentRes.reply);
+      const refusal = msgs.find(F.isRefusal);
+      if (refusal) return fail(refusalText(noIcon(refusal)), true);
       const busyMsg = msgs.find((t) => LIMIT_RE.test(t));
       if (busyMsg && attempt < 4 && !(agentRes && agentRes.made)) {
         log(`${label}: Flow says "${noIcon(busyMsg)}". Waiting 60 s, then trying again.`, 'warn');
@@ -657,6 +731,9 @@
     }
   }
 
+  /** Flow doesn't want more prompts now. Don't send the same thing again: stop, and let the user look. */
+  const refusalText = (said) => `Flow says "${said}" The run stops here and nothing more is sent. Wait, then make one image by hand in Flow to see if it works again`;
+
   /** The agent may reword a prompt, so its images are remembered by id for the download tab. */
   function rememberImages(p, idsBefore, since) {
     const isNew = (id) => {
@@ -672,6 +749,7 @@
 
   async function run(testOnly) {
     if (S.running || D.running) return;
+    if (gemini()) return runGemini(testOnly);
     const items = queue();
     if (!items.length) {
       log('Nothing to send: tick some prompts that have no ✓ yet.', 'warn');
@@ -693,6 +771,7 @@
     let images = 0;
     let controlling = false;
     let badInARow = 0;
+    const startedAt = Date.now();
     try {
       if (!testOnly) {
         // first, so that everything after it also works in a minimized window
@@ -774,6 +853,11 @@
             renderControls();
             await waitWhilePaused();
           }
+          const refusal = !S.stop && F.refusalSince(startedAt, images);
+          if (refusal) {
+            log(`${refusalText(refusal)}. Prompts sent just before this may have made no image.`, 'err');
+            S.stop = true;
+          }
           if (S.stop) {
             if (it.p.status === 'running') setStatus(it, '', madeNote(it.p).trim());
             break prompts;
@@ -831,6 +915,137 @@
         if (S.closed) toolbarBadge('✓');
       }
       save();
+    }
+  }
+
+  // ------------------------------------------------------------ Gemini mode
+
+  /** The same prompts, but Google's API makes the images. Nothing is typed or clicked in Flow. checkOnly = send nothing. */
+  async function runGemini(checkOnly) {
+    const items = queue();
+    if (!items.length) return log('Nothing to make: tick some prompts that have no ✓ yet.', 'warn');
+    if (!checkOnly && !S.hasKey) return log('There is no Gemini key yet. Press “Gemini key” and save your own key from Google.', 'warn');
+    // Chrome only shows its folder questions right after a click, so they come first
+    if (!checkOnly && DL.canPickFolder()) {
+      if (!D.dir && !(await chooseFolder())) return;
+      if (!(await DL.mayWrite(D.dir).catch(() => false))) return log(`Chrome didn't allow saving into “${D.dir.name}”. Press Start again and allow it, or choose another folder.`, 'warn');
+    }
+    if (items.some((it) => segments(it.p).some((s) => s.t === 'm'))) {
+      if (!S.pictures && S.settings.missing === 'skip')
+        return log('Some prompts name characters or images. Press “Pictures folder…” and choose the folder that has them, like Gordol.png for @Gordol.', 'warn');
+      if (S.pictures && !(await DL.mayWrite(S.pictures, 'read').catch(() => false)))
+        return log(`Chrome hasn't allowed reading “${S.pictures.name}” yet. Press ${checkOnly ? 'Check' : 'Start'} once more and allow it.`, 'warn');
+    }
+    const { gModel: model, gSize: size, gRatio: ratio, gType: type, gCount: want } = S.settings;
+    const price = geminiPrice();
+    S.running = true;
+    S.stop = false;
+    S.paused = false;
+    S.left = 0;
+    renderControls();
+    let result = null;
+    let total = 0;
+    try {
+      setLine('Looking for the pictures…');
+      const files = S.pictures ? await GM.readFolder(S.pictures) : [];
+      const jobs = [];
+      for (const it of items) {
+        const label = `${it.f.name} · ${it.p.id}`;
+        const left = imagesLeft(it.p, want);
+        if (!left) {
+          setStatus(it, 'sent', `${it.p.made} images`);
+          continue;
+        }
+        const segs = segments(it.p);
+        const { pictures, missing, tooMany } = GM.lookUp(segs, files, table());
+        if (missing.length && S.settings.missing === 'skip') {
+          setStatus(it, 'skipped', `no picture in the folder: ${missing.join(', ')}`);
+          log(`${label}: skipped, “${S.pictures.name}” has no picture for ${missing.join(', ')}.`, 'warn');
+          continue;
+        }
+        if (missing.length) log(`${label}: no picture for ${missing.join(', ')}; it is made without.`, 'warn');
+        if (tooMany) log(`${label}: Gemini takes at most 14 pictures, so ${tooMany} are left out.`, 'warn');
+        if (checkOnly) setStatus(it, 'filled', pictures.length ? `ready, with ${pictures.map((x) => x.file.name).join(', ')}` : 'ready, without pictures');
+        total += left;
+        jobs.push({ it, label, left, pictures, busy: 0, number: it.p.made || 0, name: P.downloadName(it.p, it.f.name), text: GM.promptText(segs, P.joinWords) });
+      }
+      const cost = GM.dollars(total * price);
+      const how = `${GM.MODELS[model].label}, ${size}, ${ratio || 'automatic shape'}`;
+      if (checkOnly) return log(`Checked: ${jobs.length} of ${items.length} prompt(s) are ready. ${total} image(s) with ${how} would cost about ${cost}. Nothing was sent.`, jobs.length === items.length ? 'ok' : 'warn');
+      if (!jobs.length) return;
+      if (!(await askConfirm(`${total} image(s) from ${jobs.length} prompt(s) with ${how}. Google charges your key about ${cost}, plus a little for text and reference images (list price of ${GM.PRICE_DATE}). Continue?`)))
+        return log('Cancelled. Nothing was sent.', 'warn');
+      log(`Starting: ${total} image(s) with ${how}${D.dir ? `, saved into “${D.dir.name}”` : ''}. You can minimize Chrome or use other tabs, but keep this tab open.`, 'ok');
+
+      let made = 0;
+      let busy = 0;
+      const progress = () => setLine(`${made} of ${total} images made${busy ? ` · ${busy} being made` : ''}`);
+      const count = (it) => (want > 1 ? `${it.p.made || 0} of ${want} images made` : '');
+      S.left = total;
+      renderBadge();
+      result = await GM.run(jobs, {
+        choice: { model, size, ratio, type },
+        dir: D.dir,
+        stopped: () => S.stop,
+        paused: waitWhilePaused,
+        log,
+        onWait: (s) => setLine(`Google asked to slow down. Going on in ${s} s`),
+        onState(job, state, info) {
+          const { it, label } = job;
+          if (state === 'busy') {
+            busy++;
+            job.busy++;
+            setStatus(it, 'running', count(it));
+          } else if (state === 'saved') {
+            made++;
+            S.left = Math.max(0, S.left - 1);
+            it.p.made = (it.p.made || 0) + 1;
+            const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            if (it.p.made >= want) setStatus(it, 'sent', `${time} · ${want > 1 ? `${it.p.made} images` : info.file}`);
+            else setStatus(it, job.error ? 'error' : 'running', [job.error, count(it)].filter(Boolean).join(' · '));
+            log(`${label}: saved ${info.file} (${info.real.w}×${info.real.h}).`, 'ok');
+            if (info.odd) log(`${label}: ${info.odd}. It was kept, because Google charged for it.`, 'warn');
+          } else if (state === 'error') {
+            job.error = info.text;
+            setStatus(it, 'error', [info.text, count(it)].filter(Boolean).join(' · '));
+            log(`${label}: ${info.text}`, 'err');
+          } else {
+            busy--;
+            if (!--job.busy && it.p.status === 'running') setStatus(it, '', it.p.made ? count(it) : '');
+          }
+          progress();
+        },
+      });
+    } catch (e) {
+      log(e.message || String(e), 'err');
+    } finally {
+      for (const it of items) if (it.p.status === 'running') setStatus(it, '', '');
+      S.running = false;
+      S.paused = false;
+      S.left = 0;
+      renderControls();
+      setLine('');
+      if (result) {
+        const end = `${result.images} of ${total} image(s) saved, about ${GM.dollars(result.images * price)} at Google's list price.`;
+        if (result.stoppedBy) log(`The run stopped by itself: ${result.stoppedBy}`, 'err');
+        log(`Finished. ${end}`, result.images === total ? 'ok' : 'warn');
+        setLine(end);
+        if (S.closed) toolbarBadge(result.images === total ? '✓' : '!');
+      }
+      save();
+    }
+  }
+
+  async function choosePictures() {
+    try {
+      const dir = await DL.pickFolder('refs');
+      if (!dir) return;
+      S.pictures = dir;
+      renderGeminiHelp();
+      const n = (await GM.readFolder(dir)).length;
+      log(`Pictures folder: “${dir.name}”, ${n} picture(s).`, n ? 'ok' : 'warn');
+    } catch (e) {
+      log(`Couldn't use that folder: ${e.message}`, 'err');
     }
   }
 
@@ -942,6 +1157,7 @@
       const dir = await DL.pickFolder();
       if (dir) D.dir = dir;
       renderDownloadButton();
+      renderGeminiHelp();
       return dir;
     } catch (e) {
       log(`Couldn't use that folder: ${e.message}`, 'err');
@@ -1230,6 +1446,26 @@
   bindSetting('gap', 'gap', (el) => Math.max(0, Math.min(600, Number(el.value) || 0)));
   bindSetting('maxBusy', 'maxBusy', (el) => Math.max(1, Math.min(20, Number(el.value) || 1)));
   bindSetting('split', 'split', (el) => el.value);
+  $('engine').addEventListener('change', () => {
+    S.settings.engine = $('engine').value;
+    renderEngine();
+    renderFiles();
+    if (!S.running && !D.running) setLine('');
+    save();
+  });
+  for (const id of ['gModel', 'gSize', 'gRatio', 'gCount', 'gType'])
+    $(id).addEventListener('change', () => {
+      const s = S.settings;
+      s[id] = id === 'gCount' ? Math.max(1, Math.min(MAX_IMAGES, Math.round(Number($(id).value)) || 1)) : $(id).value;
+      const model = GM.MODELS[s.gModel];
+      if (!model.price[s.gSize]) s.gSize = Object.keys(model.price)[0];
+      if (s.gRatio && !model.ratios.includes(s.gRatio)) s.gRatio = '';
+      renderEngine();
+      save();
+    });
+  $('gKey').onclick = () => F.bg({ type: 'fb-key-page' }).catch((e) => log(e.message, 'err'));
+  $('gPictures').onclick = choosePictures;
+  $('gSave').onclick = chooseFolder;
 
   $('forget').onclick = () => {
     if (S.running) return;
@@ -1255,7 +1491,7 @@
     S.stop = true;
     S.paused = false;
     renderControls();
-    log('Stopping…', 'warn');
+    log(gemini() ? 'Stopping. Images that Google is already making are still saved, because they are charged anyway.' : 'Stopping…', 'warn');
   };
 
   F.watchToasts((t) => {
@@ -1292,6 +1528,8 @@
       S.closed = !!saved.closed;
       S.pos = saved.pos || null;
       S.tab = saved.tab === 'get' ? 'get' : 'make';
+      if (!GM.MODELS[S.settings.gModel]) S.settings.gModel = DEFAULT_SETTINGS.gModel;
+      if (!GM.MODELS[S.settings.gModel].price[S.settings.gSize]) S.settings.gSize = DEFAULT_SETTINGS.gSize;
       S.files.forEach((f) => f.prompts.forEach((p) => p.status === 'running' && (p.status = '')));
     }
     try {
@@ -1299,6 +1537,14 @@
         await chrome.storage.local.remove(OPEN_NEXT);
         S.closed = S.collapsed = false;
       }
+    } catch (e) {}
+    try {
+      S.hasKey = !!(await chrome.storage.local.get(HAS_KEY))[HAS_KEY];
+      chrome.storage.onChanged.addListener((changes) => {
+        if (!changes[HAS_KEY]) return;
+        S.hasKey = !!changes[HAS_KEY].newValue;
+        renderGeminiHelp();
+      });
     } catch (e) {}
     renderSettings();
     renderFiles();
@@ -1308,11 +1554,18 @@
     renderWindow();
     showTab(S.tab);
     D.dir = await DL.lastFolder();
+    S.pictures = await DL.lastFolder('refs');
     renderDownloadButton();
+    renderGeminiHelp();
     setInterval(() => {
       mount();
       if (S.tab === 'get') {
         if (!D.running && !S.closed && !S.collapsed && D.seen !== seenNow()) findImages(); // new images arrived
+        return;
+      }
+      if (gemini() && !S.running && !D.running) {
+        const { prompts, images, cost } = geminiPlan();
+        if (S.line === '' || /^(Ready:|Add a prompt|Open a Flow)/.test(S.line)) setLine(prompts ? `Ready: ${prompts} prompt(s) ticked, ${images} image(s), about ${cost}.` : 'Add a prompt file to begin.');
         return;
       }
       if (!S.running && !D.running) setLine(F.onProjectPage() ? (queue().length ? `Ready: ${queue().length} prompt(s) ticked.` : 'Add a prompt file to begin.') : 'Open a Flow project to send prompts.');

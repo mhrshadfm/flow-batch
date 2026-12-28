@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.4.0 (2026-12-28)
+
+### New
+- **The Gemini API, only if you want it.** Under your files you can now choose who makes the images. Google Flow stays the default and works as before.
+  - Uses your own key from Google. It is paid: Google makes no free images through the API.
+  - Characters and reference images come from a folder on your computer: `Luna.png` for `@Luna`.
+  - 1K, 2K or 4K, up to 14 shapes, 1 to 100 images per prompt, saved right away under the names of the prompts.
+  - **Check** finds the pictures and shows the cost without sending anything. **Start** asks before it spends money.
+  - The key is typed on a separate page, and neither web pages nor the panel can read it.
+
+### Changed
+- The question before a run scrolls into view.
+
+### Fixed
+- When Flow says "We noticed some unusual activity", the run now stops right away. Before, the same prompt was sent up to three more times.
+
+### Known limitations
+- The Gemini API choice is new. It was tested in Chrome against a stand-in for Google's server, not yet with a paid key. Try one image first.
+
+### Action needed
+- After updating, click ↻ on the Flow Batch card in `chrome://extensions` and reload the Flow page (F5). The extension now also asks for access to `generativelanguage.googleapis.com`, which only the Gemini API choice uses.
+
 ## 1.3.0 (2026-12-23)
 
 ### New

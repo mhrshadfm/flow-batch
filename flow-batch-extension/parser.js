@@ -419,7 +419,7 @@
     return t.length > (max || 90) ? t.slice(0, max || 90) + '…' : t;
   }
 
-  const api = { parseFile, parsePromptText, parseCharacterTable, resolveName, findNamesInText, buildSegments, promptPreview, findImageFiles, isImageFile, stem, downloadName, safeFileName };
+  const api = { parseFile, parsePromptText, parseCharacterTable, resolveName, findNamesInText, buildSegments, joinWords, promptPreview, findImageFiles, isImageFile, stem, downloadName, safeFileName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FlowBatchParser = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

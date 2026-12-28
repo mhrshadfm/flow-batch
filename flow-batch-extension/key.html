@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flow Batch: Gemini key</title>
+<link rel="icon" href="icons/32.png">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #131314; color: #e3e3e3; font: 15px/1.55 "Google Sans", Roboto, "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 40px 20px 60px; }
+  h1 { font-size: 24px; margin: 0 0 6px; display: flex; gap: 12px; align-items: center; }
+  h1 img { width: 36px; height: 36px; }
+  h2 { font-size: 16px; margin: 28px 0 8px; }
+  p, ol { margin: 0 0 10px; color: #c4c7c5; }
+  ol { padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  a { color: #a8c7fa; }
+  .card { background: #1e1f20; border: 1px solid #3c4043; border-radius: 16px; padding: 16px 18px; }
+  label { display: block; font-weight: 600; margin-bottom: 6px; }
+  input { width: 100%; font: 14px ui-monospace, Consolas, monospace; color: #e3e3e3; background: #131314; border: 1px solid #5f6368; border-radius: 10px; padding: 10px 12px; }
+  .bar { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  button { font: inherit; color: inherit; background: #2d2f31; border: 1px solid #44474a; border-radius: 999px; padding: 7px 16px; cursor: pointer; }
+  button:hover:not(:disabled) { background: #383a3d; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: #a8c7fa; color: #062e6f; border-color: #a8c7fa; font-weight: 600; }
+  :focus-visible { outline: 2px solid #a8c7fa; outline-offset: 2px; }
+  #say { margin: 12px 0 0; min-height: 24px; }
+  #say.ok { color: #81c995; } #say.err { color: #f28b82; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid #2d2f31; font-variant-numeric: tabular-nums; }
+  th { color: #9aa0a6; font-weight: 400; }
+  footer { margin-top: 36px; color: #9aa0a6; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1><img src="icons/128.png" alt="">Gemini key for Flow Batch</h1>
+  <p>This is optional. Without a key, Flow Batch works in Google Flow just like before. With a key you can also choose “Gemini API” in the panel. Google then makes the images directly, and nothing is sent through the Flow page.</p>
+
+  <h2>1. Get a key from Google</h2>
+  <ol>
+    <li>Open <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener">aistudio.google.com/api-keys</a> and press <b>Create API key</b>.</li>
+    <li>Press <b>Set up billing</b> next to it. Google makes no free images through the API, and a Flow subscription doesn't cover it.</li>
+    <li>Set a monthly limit at <a href="https://aistudio.google.com/spend" target="_blank" rel="noopener">aistudio.google.com/spend</a>. Google's stop can come about 10 minutes late, so choose it a little lower than what you really want to spend.</li>
+  </ol>
+
+  <h2>2. Paste it here</h2>
+  <form class="card" id="form">
+    <label for="key">Your Gemini API key</label>
+    <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the key">
+    <div class="bar">
+      <button class="primary" type="submit" id="save">Save and check</button>
+      <button type="button" id="check">Check the saved key</button>
+      <button type="button" id="remove">Delete the key</button>
+    </div>
+    <p id="say" role="status"></p>
+  </form>
+  <p style="margin-top:10px">The key stays in this Chrome profile on this computer and is sent only to Google (generativelanguage.googleapis.com). It is not encrypted there, so don't save it on a computer you share. Never give it to anyone: whoever has it can spend your money.</p>
+
+  <h2>What Google charges for one image</h2>
+  <table>
+    <thead><tr><th>Model</th><th>1K</th><th>2K</th><th>4K</th></tr></thead>
+    <tbody id="prices"></tbody>
+  </table>
+  <p style="margin-top:10px">Google's list prices in US dollars, read on <span id="priceDate"></span>. Text, reference images and the model's thinking cost a little extra. The <a href="https://aistudio.google.com/docs/pricing" target="_blank" rel="noopener">price page</a> is always right.</p>
+
+  <footer>Flow Batch is made by <a href="https://github.com/mhrshadfm" target="_blank" rel="noopener">@mhrshadfm</a>.</footer>
+</main>
+<script src="key-store.js"></script>
+<script src="gemini.js"></script>
+<script src="key.js"></script>
+</body>
+</html>

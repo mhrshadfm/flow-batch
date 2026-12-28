@@ -19,6 +19,7 @@
   // Real sizes seen: 2K = 2048×2048, 1536×2752, 1530×2720. 4K = 4096×4096, 3024×5376, 2944×5376.
   const SIZES = {
     original: { label: 'original size', min: 0, max: Infinity },
+    '1k': { label: '1K', min: 0.8 * MP, max: 3.6 * MP }, // only used by Gemini mode
     '2k': { label: '2K', min: 3.6 * MP, max: 14 * MP },
     '4k': { label: '4K', min: 14 * MP, max: Infinity },
   };
@@ -126,25 +127,28 @@
 
   const canPickFolder = () => typeof root.showDirectoryPicker === 'function';
 
-  /** Shows Chrome's folder window. Must be called right after a click. null = cancelled. */
-  async function pickFolder() {
+  /**
+   * Shows Chrome's folder window. Must be called right after a click. null = cancelled.
+   * which: 'folder' = where images are saved, 'refs' = the pictures for Gemini mode (only read).
+   */
+  async function pickFolder(which = 'folder') {
     let dir;
     try {
-      dir = await root.showDirectoryPicker({ id: 'flow-batch', mode: 'readwrite', startIn: 'pictures' });
+      dir = await root.showDirectoryPicker({ id: which === 'refs' ? 'flow-batch-refs' : 'flow-batch', mode: which === 'refs' ? 'read' : 'readwrite', startIn: 'pictures' });
     } catch (e) {
       if (e.name === 'AbortError') return null;
       throw e;
     }
-    await idb('readwrite', (s) => s.put(dir, 'folder')).catch(() => {}); // only so that it is still chosen next time
+    await idb('readwrite', (s) => s.put(dir, which)).catch(() => {}); // only so that it is still chosen next time
     return dir;
   }
 
-  const lastFolder = () => idb('readonly', (s) => s.get('folder')).then((d) => d || null, () => null);
+  const lastFolder = (which = 'folder') => idb('readonly', (s) => s.get(which)).then((d) => d || null, () => null);
 
   /** After a page reload Chrome asks once more whether files may be saved there. */
-  async function mayWrite(dir) {
+  async function mayWrite(dir, mode = 'readwrite') {
     if (!dir.queryPermission) return true;
-    const how = { mode: 'readwrite' };
+    const how = { mode };
     return (await dir.queryPermission(how)) === 'granted' || (await dir.requestPermission(how)) === 'granted';
   }
 
@@ -238,9 +242,11 @@
     const begin = Date.now();
     const making = new Set();
     let ordering = false;
-    const failures = (since) => F.toastsSince(since).filter((t) => !t.used && /fail|error|limit|couldn|unable|try again/i.test(t.text));
+    let refused = '';
+    const failures = (since) => F.toastsSince(since).filter((t) => !t.used && (F.isRefusal(t.text) || /fail|error|limit|couldn|unable|try again/i.test(t.text)));
     const flowSays = (t) => {
       t.used = true;
+      if (F.isRefusal(t.text)) refused = t.say;
       return Object.assign(new Error(`Flow says "${t.say}"`), { said: true });
     };
 
@@ -323,6 +329,10 @@
           for (const it of todo) {
             await room();
             if (stopped()) return count;
+            if (refused) {
+              opts.log('Flow doesn\'t want more requests now. Stopping, nothing more is asked for. Try again later.', 'err');
+              return count;
+            }
             if (badInARow >= 3) {
               opts.log(`Flow didn't make the last three ${label} versions. It may be busy, or you reached a limit. Stopping so you can look at Flow; try again later.`, 'err');
               return count;
@@ -330,7 +340,7 @@
             const problem = (e) => {
               if (stopped()) return;
               badInARow++;
-              if (round > 1) return failed(it, e.message);
+              if (round > 1 || refused) return failed(it, e.message);
               again.push(it);
               opts.onState(it, 'wait');
               opts.log(`${it.name}: ${e.message}. Trying it once more at the end.`, 'warn');
@@ -345,7 +355,7 @@
               if (!(await order(it, okToPay))) return count;
             } catch (e) {
               problem(e);
-              if (e.said) await F.waitFor(stopped, api.pause * badInARow); // give Flow a moment
+              if (e.said && !refused) await F.waitFor(stopped, api.pause * badInARow); // give Flow a moment
               continue;
             }
             track(
@@ -371,7 +381,7 @@
     return count;
   }
 
-  const api = { SIZES, PICTURES, sizeProblem, readyVersion, numberNames, canPickFolder, pickFolder, lastFolder, mayWrite, run, patience: 150 * 1000, pause: 4000 }; // patience = how long one upscale may take, pause = the wait after Flow says no
+  const api = { SIZES, PICTURES, sizeProblem, readyVersion, numberNames, canPickFolder, pickFolder, lastFolder, mayWrite, saveFile, realSize, run, patience: 150 * 1000, pause: 4000 }; // patience = how long one upscale may take, pause = the wait after Flow says no
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FlowDownload = api;
 })(globalThis);

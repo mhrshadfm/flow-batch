@@ -29,7 +29,9 @@ You drop a `.md` or `.txt` file with prompts onto a small panel inside Google Fl
 
 Then you select the images you like and download them together: in original size, 2K or 4K, named like their prompts, into the folder you choose.
 
-It works in your normal Chrome, where you're already signed in to Flow. There is no API key and no extra login, and your prompts go nowhere except to Flow.
+It works in your normal Chrome, where you're already signed in to Flow. You need no API key and no extra login, and your prompts go nowhere except to Flow.
+
+If you want, you can also let [Google's paid Gemini API](#optional-the-gemini-api) make the images with your own key. That is only an extra choice: Google Flow stays the default.
 
 ## Features
 
@@ -45,10 +47,11 @@ It works in your normal Chrome, where you're already signed in to Flow. There is
 - **Pause, stop and carry on.** Sent prompts get a ✓ and are skipped next time, even after a reload.
 - **A panel that stays out of the way.** Drag it anywhere, make it small, or close it. The toolbar button shows how many prompts are left.
 - **Asks before it spends credits**, and slows down when Flow says there are too many requests.
+- **Optional: the Gemini API.** The same prompt files, made by Google's paid API with your own key instead of the Flow page.
 
 ## Install
 
-1. Download `Flow-Batch-v1.3.0.zip` from the [latest release](../../releases/latest) and unzip it. (Or use **Code → Download ZIP** and take the `flow-batch-extension` folder.)
+1. Download `Flow-Batch-v1.4.0.zip` from the [latest release](../../releases/latest) and unzip it. (Or use **Code → Download ZIP** and take the `flow-batch-extension` folder.)
 2. Open `chrome://extensions` and turn on **Developer mode** (top right).
 3. Click **Load unpacked** and choose the `flow-batch-extension` folder.
 4. Open or reload your project on [flow.google.com](https://flow.google.com/). The panel appears at the top right.
@@ -114,6 +117,48 @@ Chrome doesn't allow saving straight into the main Downloads, Desktop or Documen
 
 If the agent answers without making an image, that prompt is marked ✕ with what the agent said.
 
+## Optional: the Gemini API
+
+Under your files you can choose **Make images with: Google Flow** (the default) or **Gemini API (paid)**. With the Gemini API, Google makes the images directly. Nothing is typed or clicked in the Flow page, and Chrome shows no debugging bar.
+
+**It costs money.** Google makes no free images through the API, and a Flow subscription doesn't cover it. Google's list prices for one image on 28 December 2026:
+
+| Model | 1K | 2K | 4K |
+|---|---|---|---|
+| Nano Banana 3 | $0.0336 | $0.0504 | $0.113 |
+| Nano Banana 2.1 | $0.0336 | $0.0504 | $0.113 |
+| Nano Banana Pro | $0.134 | $0.134 | $0.24 |
+| Nano Banana 2 Lite | $0.0336 | – | – |
+
+Text, reference images and the model's thinking cost a little extra. See [Google's price page](https://aistudio.google.com/docs/pricing).
+
+1. Click **Gemini key**. A separate page opens that explains how to get your own key, and saves it.
+2. Click **Pictures folder…** and choose a folder with your characters and reference images.
+3. Choose the model, size, shape, and where to save.
+4. Click **Check**. It looks for all pictures and shows the cost, without sending anything.
+5. Click **▶ Start**. You see the cost and have to agree before anything is sent.
+
+**The pictures folder.** The API doesn't know your characters in Flow, so they come from your computer:
+
+| In the prompt | In the folder |
+|---|---|
+| `@Luna` | `Luna.png`, also `Luna-2.png` and `Luna (3).png`, or a folder called `Luna`. At most 4 of them are used |
+| `kitchen.png` | `kitchen.png`, or the same name with another ending |
+
+Folders inside it are searched too. One prompt can take 14 pictures.
+
+**Good to know**
+
+- This choice is new in 1.4.0. It was tested in Chrome against a stand-in for Google's server, not yet with a paid key, so try one image first. Please [report](../../issues) what goes wrong.
+- Images are saved right away, named like their prompts (`S01.jpg`, `S01-2.jpg`). An existing file is never replaced.
+- The real pixels of every image are counted. An image with the wrong size is kept, because Google charged for it, and the log says so.
+- Three images are made at once. If Google asks to slow down, Flow Batch waits. If the key, the credit or the daily limit is the problem, it stops.
+- If the connection breaks off, that image is not asked for again by itself, because Google may have charged for it.
+- **Stop** still saves the images that are already being made.
+- Your key stays in this Chrome profile, in a place that web pages and the panel can't read. It is sent only to Google. It isn't encrypted, so don't save it on a computer you share.
+- Flow Batch asks Google not to store your prompts and images (`store: false`).
+- Results can look different from the ones Flow makes.
+
 ## Prompt files
 
 The simplest file has one prompt per paragraph. See [example-prompts.md](example-prompts.md).
@@ -138,7 +183,7 @@ For two things Chrome doesn't let a normal extension do:
 - **A real click.** Flow ignores clicks made by a script on its Generate button.
 - **Staying awake.** In a minimized window Chrome slows pages down and stops delivering clicks. Flow Batch asks Chrome to treat the Flow tab as visible, only while a run is going.
 
-It is used only on the Flow tab, and released when the run ends. Making 2K and 4K versions uses it too, to stay awake. Flow Batch has no server and collects nothing. Your files and settings are stored in your own browser. To find your images, it reads the image list that Flow itself loads; that list stays in the page.
+It is used only on the Flow tab, and released when the run ends. The Gemini API doesn't need it. Making 2K and 4K versions uses it too, to stay awake. Flow Batch has no server and collects nothing. Your files and settings are stored in your own browser. To find your images, it reads the image list that Flow itself loads; that list stays in the page.
 
 ## Limits
 
@@ -147,7 +192,7 @@ It is used only on the Flow tab, and released when the run ends. Making 2K and 4
 - Flow Batch follows Flow's web page, so a redesign of Flow can break a step. The log in the panel says which one.
 - While 2K or 4K versions are being made, Flow Batch opens one image after another in that Flow tab. Leave the tab alone until it is done; you can minimize it.
 - If you change a prompt in your file after making its image, that image is only listed under **All images in this project**.
-- Sending very fast can trigger Google's anti-abuse checks. The default waiting time (10 s) is a safe choice. Follow Google's terms for Flow.
+- Sending very fast can trigger Google's anti-abuse checks. If Flow says it noticed unusual activity, Flow Batch stops the run. The default waiting time (10 s) is a careful choice, not a guarantee. Follow Google's terms for Flow.
 
 This is an independent project. It is not made or endorsed by Google.
 
@@ -161,15 +206,18 @@ flow-batch-extension/
   page.js          reads the project's image list inside the Flow page
   download.js      gets, checks and saves the images
   panel.js         the panel, the run loop and the download tab
-  background.js    real clicks, keeping the tab awake, toolbar button
+  background.js    real clicks, keeping the tab awake, toolbar button, requests to the Gemini API
+  gemini.js        optional: finds the pictures, builds the requests, saves the images
+  key.html, key.js, key-store.js    optional: the page for your Gemini key, and where it is kept
   icons/
 tests/
   test-parser.js
   test-download.js
+  test-gemini.js
 example-prompts.md
 ```
 
-Run the tests with [Node.js](https://nodejs.org/): `node tests/test-parser.js` and `node tests/test-download.js`
+Run the tests with [Node.js](https://nodejs.org/): `node tests/test-parser.js`, `node tests/test-download.js` and `node tests/test-gemini.js`
 
 ## Author and license
 

@@ -7,6 +7,11 @@
 //    the background. "Focus emulation" makes Chrome treat the tab as visible.
 // While a run is going, Chrome shows a "Flow Batch started debugging this
 // browser" bar. Pressing Cancel on it stops the run.
+//
+// A third job only for the optional Gemini mode: sending the requests to Google's
+// Gemini API with the user's own key, so that the key never gets near the Flow page.
+
+importScripts('key-store.js');
 
 const FLOW_URL = 'https://flow.google.com/';
 const FLOW_TABS = ['https://flow.google.com/*', 'https://labs.google/fx/*'];
@@ -74,6 +79,8 @@ async function handle(msg, tabId) {
       return click(tabId, msg.x, msg.y);
     case 'fb-badge':
       return badge(tabId, msg.text);
+    case 'fb-key-page':
+      return chrome.runtime.openOptionsPage();
     default:
       throw new Error('unknown command ' + msg.type);
   }
@@ -87,6 +94,69 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (e) => sendResponse({ ok: false, error: String((e && e.message) || e) })
   );
   return true; // answer later
+});
+
+// ---------------------------------------------------------------- Gemini mode
+
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+const PART = 16 * 1024 * 1024; // Chrome passes on at most 64 MB at once, and a 4K PNG can come close
+let asking = 0;
+let awake = null;
+
+/** Chrome stops this worker after 30 quiet seconds, and a 4K image can take minutes. Any call to Chrome counts as life. */
+function stayAwake(change) {
+  asking += change;
+  if (asking && !awake) awake = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
+  if (!asking && awake) awake = clearInterval(awake) || null;
+}
+
+async function askGemini(body) {
+  const key = await FlowBatchKey.get();
+  if (!key) return { status: 0, code: 'no_key' };
+  const start = Date.now();
+  let r;
+  try {
+    r = await fetch(GEMINI_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key, 'api-revision': '2026-05-20' },
+      body: JSON.stringify(body),
+      credentials: 'omit',
+      signal: AbortSignal.timeout(10 * 60 * 1000), // Google: 4K "can take several minutes"
+    });
+    return { status: r.status, retryAfter: Number(r.headers.get('retry-after')) || 0, json: await r.json() };
+  } catch (e) {
+    const code = e.name === 'TimeoutError' ? 'timeout' : r && e.name === 'SyntaxError' ? 'not_json' : 'offline';
+    return { status: r ? r.status : 0, code, after: Date.now() - start };
+  }
+}
+
+// The panel opens a line for its requests: { id, body } goes in; the answer comes
+// back as { id, image, part } pieces and then { id, status, code, json }.
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'fb-gemini' || !port.sender || port.sender.id !== chrome.runtime.id) return;
+  let open = true;
+  port.onDisconnect.addListener(() => (open = false));
+  const say = (m) => open && port.postMessage(m);
+  port.onMessage.addListener(async ({ id, body }) => {
+    stayAwake(+1);
+    try {
+      const answer = await askGemini(body);
+      let image = 0;
+      for (const step of (answer.json && answer.json.steps) || [])
+        for (const c of step.content || []) {
+          if (c.type !== 'image' || typeof c.data !== 'string') continue;
+          const data = c.data;
+          c.data = image++;
+          if (step.type !== 'model_output') continue; // a sketch from its thinking
+          for (let at = 0; at < data.length; at += PART) say({ id, image: c.data, part: data.slice(at, at + PART) });
+        }
+      say({ id, ...answer });
+    } catch (e) {
+      say({ id, status: 0, code: 'broken', json: { error: { message: String((e && e.message) || e) } } });
+    } finally {
+      stayAwake(-1);
+    }
+  });
 });
 
 // Cancel pressed on Chrome's debugging bar, or the tab closed.

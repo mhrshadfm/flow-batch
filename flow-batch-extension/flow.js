@@ -753,6 +753,17 @@
 
   const toastsSince = (t) => toasts.filter((x) => x.at >= t);
 
+  // "We noticed some unusual activity. Note that browser extensions that modify the page may cause issues."
+  const isRefusal = (text) => /unusual activity|extensions that modify|suspicious/i.test(text);
+
+  /** Flow's refusal since a moment, from a message or from one of the newest tiles, or ''. */
+  function refusalSince(t, newTiles) {
+    const toast = toastsSince(t).find((x) => isRefusal(x.text));
+    if (toast) return toast.say;
+    const tiles = [...document.querySelectorAll('flow-tile-container')].slice(0, newTiles || 0);
+    return clean((tiles.map((x) => x.querySelector('flow-error-tile')).find((x) => x && isRefusal(x.innerText)) || {}).innerText || '');
+  }
+
   root.FlowDriver = {
     HOST_ID,
     sleep,
@@ -784,5 +795,7 @@
     pendingTiles,
     watchToasts,
     toastsSince,
+    isRefusal,
+    refusalSince,
   };
 })(globalThis);
