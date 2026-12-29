@@ -396,7 +396,7 @@
       const left = (eq === -1 ? line : line.slice(0, eq)).trim().replace(/^@/, '');
       const right = eq === -1 ? '' : line.slice(eq + 1);
       if (!left) continue;
-      const aliases = [left, ...right.split(',').map((s) => s.trim().replace(/^@/, '')).filter(Boolean)];
+      const aliases = [left, ...right.split(/[,،]/).map((s) => s.trim().replace(/^@/, '')).filter(Boolean)];
       list.push({ flowName: left, aliases });
     }
     return list;
