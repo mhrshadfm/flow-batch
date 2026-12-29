@@ -31,6 +31,15 @@ check('inline tags at the start: "@gordol @A a man running"', () => {
   assert.strictEqual(show(segs), '[@Gordol] [@A] "a man running in a park"');
 });
 
+check('text in brackets inside a sentence is kept', () => {
+  assert.strictEqual(show(P.parsePromptText('@Gordol (wearing a red raincoat) dances in the park')), '[@Gordol] "(wearing a red raincoat) dances in the park"');
+  assert.strictEqual(show(P.parsePromptText('@Gordol (happy) and @Gordolak (sad) dance')), '[@Gordol] "(happy) and " [@Gordolak] "(sad) dance"');
+  assert.strictEqual(show(P.parsePromptText('@room.png (at night) with @Gordol')), '[image room.png] "(at night) with " [@Gordol]');
+  // notes about the file itself are still dropped
+  assert.strictEqual(show(P.parsePromptText('@Gordol (attached ingredient) dances')), '[@Gordol] "dances"');
+  assert.strictEqual(show(P.parsePromptText('@Gordol (main character) @Gordolak\nThey dance.')), '[@Gordol] [@Gordolak] "\\nThey dance."');
+});
+
 check('tags inside the first sentence stay in place', () => {
   const segs = P.parsePromptText('@Gordol and @Gordolak are dancing at a wedding');
   assert.strictEqual(show(segs), '[@Gordol] "and " [@Gordolak] "are dancing at a wedding"');
