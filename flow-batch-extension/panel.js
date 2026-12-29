@@ -515,6 +515,10 @@
 
   async function addFiles(fileList) {
     for (const file of fileList) {
+      if (S.running && S.files.some((f) => f.name === file.name)) {
+        log(`Stop the run before adding ${file.name} again.`, 'warn');
+        continue;
+      }
       if (!/\.(md|markdown|txt)$/i.test(file.name)) {
         log(`Skipped ${file.name}: only .md and .txt files.`, 'warn');
         continue;
