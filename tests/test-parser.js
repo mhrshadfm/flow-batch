@@ -112,6 +112,17 @@ check('the line above an IMAGE PROMPT block can ask for a reference', () => {
   assert.strictEqual(first(md), '[@Gordol] [@Gordolak] [image S26-START.jpg] "\\nHe lands."');
 });
 
+check('a line between the label and the block, or an empty block, loses no prompt', () => {
+  const read = (md) => P.parseFile(md).prompts.map((p) => `${p.id}: ${show(p.segs)}`);
+  const S02 = '```\nHe runs.\n```\n';
+  assert.deepStrictEqual(read('**IMAGE PROMPT · S01**\n```\nHe sits.\n```\n\n**IMAGE PROMPT · S02**\n(attach `S01.jpg` as a reference)\n' + S02), ['S01: "He sits."', 'S02: [image S01.jpg] "He runs."']);
+  assert.deepStrictEqual(read('**IMAGE PROMPT · S02**\n\nFor the second scene.\n\n' + S02), ['S02: "He runs."']);
+  assert.deepStrictEqual(read('**IMAGE PROMPT · S01**\n```\n```\n\n**IMAGE PROMPT · S02**\n' + S02), ['S02: "He runs."']);
+  // a label without a block doesn't take the block of the next one
+  assert.deepStrictEqual(read('**IMAGE PROMPT · S01**\nto do\n\n**VIDEO PROMPT · S01**\n```\nHe waves.\n```\n\n**IMAGE PROMPT · S02**\n' + S02), ['S02: "He runs."']);
+  assert.deepStrictEqual(read('**IMAGE PROMPT · S01**\nto do\n### Next\n```\nHe waves.\n```\n\n**IMAGE PROMPT · S02**\n' + S02), ['S02: "He runs."']);
+});
+
 check('references switched off: plain text', () => assert.strictEqual(first('Use @wall.jpg, keep the pose', false), '"Use wall.jpg, keep the pose"'));
 
 check('images are saved under the name the prompt has in its file', () => {
