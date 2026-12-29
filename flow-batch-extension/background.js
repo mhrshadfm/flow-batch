@@ -123,7 +123,8 @@ async function askGemini(body) {
       credentials: 'omit',
       signal: AbortSignal.timeout(10 * 60 * 1000), // Google: 4K "can take several minutes"
     });
-    return { status: r.status, retryAfter: Number(r.headers.get('retry-after')) || 0, json: await r.json() };
+    const text = (await r.text()).replaceAll(key, '(your key)'); // some of Google's errors repeat the key, and the panel shows them
+    return { status: r.status, retryAfter: Number(r.headers.get('retry-after')) || 0, json: JSON.parse(text) };
   } catch (e) {
     const code = e.name === 'TimeoutError' ? 'timeout' : r && e.name === 'SyntaxError' ? 'not_json' : 'offline';
     return { status: r ? r.status : 0, code, after: Date.now() - start };
