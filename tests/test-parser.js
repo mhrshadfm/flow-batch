@@ -150,6 +150,20 @@ check('images are saved under the name the prompt has in its file', () => {
   assert.deepStrictEqual(names('a cat\n\na dog'), ['my reel-001', 'my reel-002']);
 });
 
+check('a file that is added again: which prompt is which', () => {
+  const again = (before, after) => {
+    const [a, b] = [P.parseFile(before), P.parseFile(after)];
+    return P.findEarlier(b, a).map((p) => p && p.id);
+  };
+  // numbered prompts are found by their text, wherever they are now
+  assert.deepStrictEqual(again('one\n\ntwo\n\nthree', 'zero\n\none\n\ntwo\n\nthree'), [undefined, '001', '002', '003']);
+  assert.deepStrictEqual(again('one\n\ntwo\n\nthree', 'three\n\ntwo, but new'), ['003', undefined]);
+  assert.deepStrictEqual(again('same\n\nsame', 'same\n\nsame\n\nsame'), ['001', '002', undefined]);
+  // prompts with a name by their name, also when the text was changed
+  const block = (name, text) => `**IMAGE PROMPT · ${name}**\n\`\`\`\n${text}\n\`\`\`\n\n`;
+  assert.deepStrictEqual(again(block('S01', 'one') + block('S02', 'two'), block('S02', 'two, but new') + block('S03', 'one')), ['S02', undefined]);
+});
+
 check('a name in plain words after IMAGE PROMPT counts too', () => {
   const names = (md) => P.parseFile(md).prompts.map((p) => P.downloadName(p, 'my reel.md'));
   const block = (label) => `**IMAGE PROMPT${label}**\n\`\`\`\na cat\n\`\`\`\n`;

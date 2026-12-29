@@ -525,9 +525,9 @@
         continue;
       }
       const old = S.files.find((f) => f.name === file.name);
-      const prev = new Map((old ? old.prompts : []).map((p) => [p.id, p]));
-      const prompts = r.prompts.map((p) => {
-        const o = prev.get(p.id) || {};
+      const earlier = old ? P.findEarlier(r, old) : [];
+      const prompts = r.prompts.map((p, i) => {
+        const o = earlier[i] || {};
         p.media = o.media;
         const status = o.status === 'sent' ? 'sent' : '';
         return { ...p, status, note: status === 'sent' ? o.note || '' : '', on: status !== 'sent', made: o.made || 0 };
