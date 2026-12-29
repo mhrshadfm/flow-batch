@@ -25,6 +25,13 @@
     return String(s || '').replace(/^﻿/, '').replace(/\r\n?/g, '\n').normalize('NFC');
   }
 
+  /** The text of a file. Notepad's "Unicode" and ">" in Windows PowerShell save as UTF-16. */
+  function decode(buffer) {
+    const b = new Uint8Array(buffer);
+    const code = b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : b[0] === 0xfe && b[1] === 0xff ? 'utf-16be' : 'utf-8';
+    return new TextDecoder(code).decode(b);
+  }
+
   function escapeRe(s) {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
@@ -306,11 +313,12 @@
   }
 
   /**
+   * content: a text, or the bytes of a file (ArrayBuffer)
    * mode: 'auto' | 'image-blocks' | 'code' | 'paragraphs' | 'lines'
    * returns { mode, prompts: [{ id, name, title, segs }] }; name is set only when it is more than the id
    */
   function parseFile(content, mode) {
-    const text = normalizeNewlines(content);
+    const text = normalizeNewlines(content instanceof ArrayBuffer ? decode(content) : content);
     let used = mode || 'auto';
     let blocks;
     if (used === 'auto') {

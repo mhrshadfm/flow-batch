@@ -550,7 +550,7 @@
         log(`Skipped ${file.name}: only .md and .txt files.`, 'warn');
         continue;
       }
-      const text = await file.text();
+      const text = await file.arrayBuffer();
       const r = P.parseFile(text, S.settings.split);
       if (!r.prompts.length) {
         log(`No prompts found in ${file.name}.`, 'warn');
