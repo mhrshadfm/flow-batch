@@ -21,6 +21,14 @@ const show = (segs) => segs.map((s) => (s.t === 'm' ? (s.ref ? '[image ' : '[@')
 console.log('Hand-made examples');
 const table = P.parseCharacterTable('Gordol = gordol, گردول\nGordolak = gordolak, گردولک\n');
 
+check('files saved as UTF-16, like Notepad\'s "Unicode", are read too', () => {
+  const text = '\ufeff@gordol running\r\n\r\nگردول می‌خوابد\r\n';
+  const le = Buffer.from(text, 'utf16le');
+  const want = ['[@gordol] "running"', '"گردول می‌خوابد"'];
+  for (const [name, file] of [['UTF-16 LE', le], ['UTF-16 BE', Buffer.from(le).swap16()], ['UTF-8', Buffer.from(text)], ['UTF-8 without a mark', Buffer.from(text.slice(1))]])
+    assert.deepStrictEqual(P.parseFile(new Uint8Array(file).buffer).prompts.map((p) => show(p.segs)), want, name);
+});
+
 check('header lines become chips, notes in brackets dropped', () => {
   const segs = P.parsePromptText('@Gordol (attached ingredient)\n@Gordolak (attached ingredient, saved from ING-01)\n\nGordol flexes.\n\nLOCK: If the @Gordolak ingredient is attached, it wins.');
   assert.strictEqual(show(segs), '[@Gordol] [@Gordolak] "\\nGordol flexes.\\n\\nLOCK: If the @Gordolak ingredient is attached, it wins."');
