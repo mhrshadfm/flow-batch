@@ -219,17 +219,32 @@
     return out;
   }
 
-  function splitCodeBlocks(text) {
-    const re = /^(```|~~~)([^\n]*)\n([\s\S]*?)\n\1[ \t]*$/gm;
+  /**
+   * The fenced code blocks of a text. A fence can be indented (in a list) and longer than three
+   * marks. The block ends at a fence that is at least as long, or at the end of the file.
+   */
+  function findFences(text) {
     const out = [];
-    let m;
-    while ((m = re.exec(text))) {
-      const lang = m[2].trim();
+    let index = 0;
+    let open = null;
+    for (const line of text.split('\n')) {
+      const [, indent, marks, rest] = line.match(/^([ \t]*)(`{3,}|~{3,})([^`]*)$/) || [];
+      if (open && marks && marks.startsWith(open.marks) && !rest.trim()) open = null;
+      else if (open) open.lines.push(line.replace(open.indent, ''));
+      else if (marks) out.push((open = { index, marks, lang: rest.trim(), lines: [], indent: new RegExp(`^[ \\t]{0,${indent.length}}`) }));
+      index += line.length + 1;
+    }
+    return out;
+  }
+
+  function splitCodeBlocks(text) {
+    const out = [];
+    for (const { index, lang, lines } of findFences(text)) {
       if (lang && CODE_LANGS_TO_SKIP.test(lang)) continue;
-      const before = text.slice(Math.max(0, m.index - 300), m.index).split('\n').filter((l) => l.trim()).slice(-2).join(' ');
+      const before = text.slice(Math.max(0, index - 300), index).split('\n').filter((l) => l.trim()).slice(-2).join(' ');
       if (/VIDEO\s+PROMPT|image-to-video/i.test(before)) continue;
-      const above = text.slice(0, m.index).trimEnd().split('\n').pop();
-      out.push({ id: '', title: lastHeadingBefore(text, m.index), note: /^\s*(#|```|~~~)/.test(above) ? '' : above, body: m[3] });
+      const above = text.slice(0, index).trimEnd().split('\n').pop();
+      out.push({ id: '', title: lastHeadingBefore(text, index), note: /^\s*(#|```|~~~)/.test(above) ? '' : above, body: lines.join('\n') });
     }
     return out;
   }
