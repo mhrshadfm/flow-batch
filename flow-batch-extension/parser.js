@@ -306,6 +306,19 @@
     return { mode: used, prompts };
   }
 
+  /**
+   * For a file that is added again: the earlier prompt that belongs to each new one, or undefined.
+   * IMAGE PROMPT blocks have names of their own. Other prompts are only numbered, and the numbers
+   * move when one is added or removed, so they are found by their text.
+   */
+  function findEarlier(file, before) {
+    const named = file.mode === 'image-blocks';
+    const key = (p) => (named ? p.id : p.segs.map((s) => s.name || s.text).join(' ').replace(/\s+/g, ' ').trim());
+    const earlier = new Map();
+    for (const p of before.prompts) earlier.set(key(p), [...(earlier.get(key(p)) || []), p]);
+    return file.prompts.map((p) => (earlier.get(key(p)) || []).shift());
+  }
+
   /** "S01a · Weight training" -> "S01a" */
   function shotId(title) {
     return (String(title || '').match(/^[`*]*([A-Z]{1,4}[-_]?\d+[A-Z0-9_-]*)(?![\p{L}\p{N}])/iu) || [])[1] || '';
@@ -419,7 +432,7 @@
     return t.length > (max || 90) ? t.slice(0, max || 90) + '…' : t;
   }
 
-  const api = { parseFile, parsePromptText, parseCharacterTable, resolveName, findNamesInText, buildSegments, joinWords, promptPreview, findImageFiles, isImageFile, stem, downloadName, safeFileName };
+  const api = { parseFile, findEarlier, parsePromptText, parseCharacterTable, resolveName, findNamesInText, buildSegments, joinWords, promptPreview, findImageFiles, isImageFile, stem, downloadName, safeFileName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FlowBatchParser = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
