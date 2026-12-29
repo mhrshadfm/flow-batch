@@ -28,6 +28,7 @@ Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** 
 node tests/test-parser.js
 node tests/test-download.js
 node tests/test-gemini.js
+node tests/test-background.js
 ```
 
 They need Node.js, but no Chrome and no Google account.

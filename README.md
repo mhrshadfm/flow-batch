@@ -214,10 +214,11 @@ tests/
   test-parser.js
   test-download.js
   test-gemini.js
+  test-background.js
 example-prompts.md
 ```
 
-Run the tests with [Node.js](https://nodejs.org/): `node tests/test-parser.js`, `node tests/test-download.js` and `node tests/test-gemini.js`
+Run the tests with [Node.js](https://nodejs.org/): `node tests/test-parser.js`, `node tests/test-download.js`, `node tests/test-gemini.js` and `node tests/test-background.js`
 
 ## Contributing
 

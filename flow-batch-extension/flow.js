@@ -553,7 +553,13 @@
     });
   }
 
-  const startControl = () => bg({ type: 'fb-attach' });
+  let line = null; // tells background.js when this page is gone
+  async function startControl() {
+    await bg({ type: 'fb-attach' });
+    if (line) return;
+    line = chrome.runtime.connect({ name: 'fb-control' });
+    line.onDisconnect.addListener(() => (line = null)); // Chrome stops an idle worker; the next run opens a new line
+  }
   const stopControl = () => bg({ type: 'fb-detach' }).catch(() => {});
 
   /** Real mouse click on Flow's arrow button (a script click is ignored). */
