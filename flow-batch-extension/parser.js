@@ -406,6 +406,8 @@
     return name;
   }
 
+  const ADDRESS = /(?:https?:\/\/|www\.)\S+|[^\s@]+@[^\s@]+\.[^\s@]+/gi; // web and e-mail addresses
+
   /** Characters whose name (or another name) appears in the text, in order. */
   function findNamesInText(text, table) {
     const hits = [];
@@ -433,7 +435,7 @@
     });
     if (references === false) segs = joinWords(segs);
     if (!segs.some((s) => s.t === 'm' && !s.ref) && detectNames) {
-      const body = segs.map((s) => (s.t === 'x' ? s.text : ' ')).join('').replace(IMAGE_FILE, ' '); // "Gordol.png" is not Gordol
+      const body = segs.map((s) => (s.t === 'x' ? s.text : ' ')).join('').replace(ADDRESS, ' ').replace(IMAGE_FILE, ' '); // "Gordol.png" is not Gordol
       segs = [...findNamesInText(body, table).map((name) => ({ t: 'm', name })), ...segs];
     }
     // never add the same character twice in a row of chips at the start
