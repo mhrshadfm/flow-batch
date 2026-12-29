@@ -41,6 +41,13 @@ check('no @ at all: names found in the text are added at the start', () => {
   assert.strictEqual(show(segs), '[@Gordolak] [@Gordol] "Gordolak sits on Gordol\'s shoulder eating a pomegranate."');
 });
 
+check('a name in an e-mail or web address is not a character', () => {
+  const add = (text) => P.buildSegments({ segs: P.parsePromptText(text) }, table, true).filter((s) => s.t === 'm').map((s) => s.name);
+  assert.deepStrictEqual(add('A laptop shows gordol@example.com in large letters'), []);
+  assert.deepStrictEqual(add('A poster with www.gordol.com and https://example.com/gordolak on it'), []);
+  assert.deepStrictEqual(add('Gordol reads a letter from gordolak@example.com'), ['Gordol']);
+});
+
 check('Persian names are found too, and گردول does not match inside گردولک', () => {
   assert.deepStrictEqual(P.findNamesInText('گردولک روی شونه‌ی گردول نشسته', table), ['Gordolak', 'Gordol']);
   assert.deepStrictEqual(P.findNamesInText('فقط گردولک', table), ['Gordolak']);
