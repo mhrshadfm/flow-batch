@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in Flow Batch doesn't work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Thank you for reporting a problem. Please check first that you use the [latest version](https://github.com/mhrshadfm/flow-batch/releases/latest).\n\n**Please don't post your Gemini API key.**"
+  - type: textarea
+    id: what
+    attributes:
+      label: "What happened?"
+      description: "And what did you expect instead?"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "How can I make it happen again?"
+      description: "Step by step, starting from opening it"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "Flow Batch version"
+      placeholder: "For example 1.4.0"
+    validations:
+      required: true
+  - type: input
+    id: chrome
+    attributes:
+      label: "Chrome version"
+      placeholder: "You find it on chrome://version"
+    validations:
+      required: false
+  - type: input
+    id: language
+    attributes:
+      label: "Language of the Flow page"
+      placeholder: "For example English"
+    validations:
+      required: false
+  - type: textarea
+    id: log
+    attributes:
+      label: "Log from the panel"
+      description: "The last lines before the problem"
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: more
+    attributes:
+      label: "Screenshots or anything else"
+      description: "You can drag pictures into this box"
+    validations:
+      required: false
