@@ -29,6 +29,19 @@ check('files saved as UTF-16, like Notepad\'s "Unicode", are read too', () => {
     assert.deepStrictEqual(P.parseFile(new Uint8Array(file).buffer).prompts.map((p) => show(p.segs)), want, name);
 });
 
+check('the properties at the top of an Obsidian note are not a prompt', () => {
+  const texts = (file, mode) => P.parseFile(file, mode).prompts.map((p) => show(p.segs));
+  const note = '---\ntags:\n  - reel\n  - gordol\naliases: [Beach day]\ncreated: 2026-12-28\ndone: false\n---\n';
+  const want = ['[@Gordol] "on the beach"', '"a red boat"'];
+  assert.deepStrictEqual(texts(note + '\n@Gordol on the beach\n\na red boat\n'), want);
+  assert.deepStrictEqual(texts(note + '@Gordol on the beach\na red boat', 'lines'), want);
+  assert.deepStrictEqual(texts(note.replace(/\n/g, '\r\n') + '@Gordol on the beach\r\n\r\na red boat'), want);
+  // --- lines that separate prompts stay separators, and a list of settings further down stays text
+  assert.deepStrictEqual(texts('---\n@Gordol on the beach\n---\na red boat\n---'), want);
+  assert.deepStrictEqual(texts('---\nScene one: a red boat\n---\nScene two: a blue boat'), ['"Scene one: a red boat"', '"Scene two: a blue boat"']);
+  assert.deepStrictEqual(texts('a red boat\n---\nstyle: oil\n---'), ['"a red boat"', '"style: oil"']);
+});
+
 check('header lines become chips, notes in brackets dropped', () => {
   const segs = P.parsePromptText('@Gordol (attached ingredient)\n@Gordolak (attached ingredient, saved from ING-01)\n\nGordol flexes.\n\nLOCK: If the @Gordolak ingredient is attached, it wins.');
   assert.strictEqual(show(segs), '[@Gordol] [@Gordolak] "\\nGordol flexes.\\n\\nLOCK: If the @Gordolak ingredient is attached, it wins."');
