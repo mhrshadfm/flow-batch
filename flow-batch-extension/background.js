@@ -35,7 +35,12 @@ async function attach(tabId) {
     }
   }
   attached.add(tabId);
-  await cmd(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+  try {
+    await cmd(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+  } catch (e) {
+    await detach(tabId); // the run doesn't start, so nobody else would
+    throw e;
+  }
 }
 
 async function detach(tabId) {
@@ -94,6 +99,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (e) => sendResponse({ ok: false, error: String((e && e.message) || e) })
   );
   return true; // answer later
+});
+
+// The panel holds this line open from its first run on. It ends with the page: after F5, or when the
+// tab goes to another website, nobody is left to finish the run. Then the tab is let go here.
+chrome.runtime.onConnect.addListener((port) => {
+  const tabId = port.sender && port.sender.tab && port.sender.tab.id;
+  if (port.name !== 'fb-control' || tabId == null) return;
+  port.onDisconnect.addListener(() => attached.has(tabId) && detach(tabId));
 });
 
 // ---------------------------------------------------------------- Gemini mode
