@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or idea
+    url: https://github.com/mhrshadfm/flow-batch/discussions
+    about: Ask about Flow Batch or suggest something new
