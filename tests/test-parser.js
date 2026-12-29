@@ -36,6 +36,12 @@ check('tags inside the first sentence stay in place', () => {
   assert.strictEqual(show(segs), '[@Gordol] "and " [@Gordolak] "are dancing at a wedding"');
 });
 
+check('other names can be separated with the Persian comma', () => {
+  const [luna] = P.parseCharacterTable('Luna = luna، لونا, moon');
+  assert.deepStrictEqual(luna.aliases, ['Luna', 'luna', 'لونا', 'moon']);
+  assert.strictEqual(P.resolveName('لونا', [luna]), 'Luna');
+});
+
 check('no @ at all: names found in the text are added at the start', () => {
   const segs = P.buildSegments({ segs: P.parsePromptText('Gordolak sits on Gordol\'s shoulder eating a pomegranate.') }, table, true);
   assert.strictEqual(show(segs), '[@Gordolak] [@Gordol] "Gordolak sits on Gordol\'s shoulder eating a pomegranate."');
