@@ -89,9 +89,33 @@ check('a prompt without names is not changed', text('A red paper boat on calm wa
   check('a broken connection is not asked again by itself, because it may be charged', what({ status: 0, code: 'offline', after: 60000 }), 'prompt');
 }
 
+// ---- the key stays in background.js, also when Google repeats it in an error
+async function keyIsHidden() {
+  const KEY = 'made-up-key-for-this-test';
+  const event = () => ({ addListener(f) { this.call = f; } });
+  const chrome = {
+    runtime: { id: 'me', onMessage: event(), onConnect: event(), getPlatformInfo() {} },
+    debugger: { onDetach: event() },
+    action: { onClicked: event() },
+  };
+  const said = `Permission denied: Consumer 'api_key:${KEY}' has been suspended.`;
+  const fetch = async () => new Response(JSON.stringify({ error: { code: 403, message: said } }), { status: 403 });
+  const world = { chrome, fetch, AbortSignal, setInterval, clearInterval, importScripts() {}, FlowBatchKey: { get: async () => KEY } };
+  const source = require('fs').readFileSync(require('path').join(__dirname, '../flow-batch-extension/background.js'), 'utf8');
+  require('vm').runInNewContext(source, world);
+  const answer = await new Promise((resolve) => {
+    const port = { name: 'fb-gemini', sender: { id: 'me' }, onDisconnect: event(), onMessage: event(), postMessage: resolve };
+    chrome.runtime.onConnect.call(port);
+    port.onMessage.call({ id: 1, body: {} });
+  });
+  check('an error from Google arrives without the key', [answer.status, answer.json.error.message], [403, "Permission denied: Consumer 'api_key:(your key)' has been suspended."]);
+}
+
 // ---- prices
 check('prices are shown exactly', [0.0336, 0.0504, 0.113, 0.24, 2.264, 0.2].map(G.dollars), ['$0.0336', '$0.0504', '$0.113', '$0.24', '$2.26', '$0.20']);
 check('every model has a 1K price and shapes', Object.values(G.MODELS).every((m) => m.price['1K'] > 0 && m.ratios.length >= 10), true);
 
-console.log(failed ? `\n${failed} check(s) FAILED.` : '\nAll checks passed.');
-process.exit(failed ? 1 : 0);
+keyIsHidden().then(() => {
+  console.log(failed ? `\n${failed} check(s) FAILED.` : '\nAll checks passed.');
+  process.exit(failed ? 1 : 0);
+});
