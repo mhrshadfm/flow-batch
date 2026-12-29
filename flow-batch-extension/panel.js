@@ -584,7 +584,8 @@
         const shown = s.ref ? s.name : '@' + s.name;
         const r = S.notThere.get(shown) || (await F.addMention(s.name, { allowOther: true, ref: s.ref }));
         if (!r.ok) {
-          if (r.notThere) S.notThere.set(shown, r); // the next prompts of this run needn't search for it again
+          if (!r.notThere) return { ok: false, retry: true, reason: `${shown}: ${r.reason}` }; // Flow was slow or busy
+          S.notThere.set(shown, r); // the next prompts of this run needn't search for it again
           missing.push(shown);
           if (S.settings.missing === 'skip') return { ok: true, missing, added, reason: r.reason };
           if (!quiet) log(`  ${shown}: ${r.reason}; sending without it.`, 'warn');
