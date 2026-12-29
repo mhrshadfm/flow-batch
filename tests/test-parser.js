@@ -67,6 +67,14 @@ check('plain file: a numbered list without blank lines splits per line', () => {
   assert.strictEqual(r.prompts.length, 3);
 });
 
+check('plain file: a list whose prompts go on in the next line', () => {
+  const read = (md) => P.parseFile(md).prompts.map((p) => show(p.segs));
+  assert.deepStrictEqual(read('1. @gordol runs\n   in a green park\n2. @gordolak swims\n3. a tree\n   at night'), ['[@gordol] "runs\\nin a green park"', '[@gordolak] "swims"', '"a tree\\nat night"']);
+  // a list inside one prompt still belongs to it
+  assert.deepStrictEqual(read('1. A page with\n   two pictures:\n   - a cat\n   - a dog\n\n2. A tree'), ['"A page with\\n   two pictures:\\n   - a cat\\n   - a dog"', '"A tree"']);
+  assert.deepStrictEqual(read('A page with\n- a cat\n- a dog'), ['"A page with\\n- a cat\\n- a dog"']);
+});
+
 check('code blocks: video prompts are skipped', () => {
   const r = P.parseFile('### A\n```\n@Gordol waves\n```\n\nVIDEO PROMPT\n```\nImage-to-video. He waves.\n```\n');
   assert.strictEqual(r.mode, 'code');
