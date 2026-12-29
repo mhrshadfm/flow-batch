@@ -52,11 +52,15 @@
     return (image.ups || []).filter((u) => fits(u, size) && !(bad && bad.has(u.id))).sort((a, b) => b.at - a.at)[0] || null;
   }
 
-  /** Names for the chosen images: "S01", and "S01-2", "S01-3" when several have the same name. */
-  function numberNames(names) {
+  /**
+   * Names for the chosen images: "S01", and "S01-2", "S01-3" when several have the same name.
+   * fixed = the names that some of them already got in an earlier try.
+   */
+  function numberNames(names, fixed = []) {
     const used = new Set(names.map((n) => n.toLowerCase()));
-    const seen = new Set();
-    return names.map((name) => {
+    const seen = new Set(fixed.filter(Boolean).map((n) => n.toLowerCase()));
+    return names.map((name, i) => {
+      if (fixed[i]) return fixed[i];
       if (!seen.has(name.toLowerCase())) {
         seen.add(name.toLowerCase());
         return name;

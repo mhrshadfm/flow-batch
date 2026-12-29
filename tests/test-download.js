@@ -125,6 +125,14 @@ check('a "4K" file that is smaller is refused', () => {
 console.log('File names');
 check('several images with one name get a number, the first keeps the exact name', () => assert.deepStrictEqual(D.numberNames(['S01', 'S01', 's01', 'S01-2', 'S26-END']), ['S01', 'S01-3', 's01-4', 'S01-2', 'S26-END']));
 
+check('a second try keeps the names of the first one', () => {
+  // S01 was saved, S01-2 and S02 were not
+  assert.deepStrictEqual(D.numberNames(['S01', 'S02'], ['S01-2', 'S02']), ['S01-2', 'S02']);
+  // images that are added to the second try go around those names
+  assert.deepStrictEqual(D.numberNames(['S01', 'S01', 'S01'], [undefined, 'S01-2', undefined]), ['S01', 'S01-2', 'S01-3']);
+  assert.deepStrictEqual(D.numberNames(['S01', 'S01'], [undefined, 'S01']), ['S01-2', 'S01']);
+});
+
 check('an order for a 4K version is noticed before the picture is ready', () => {
   const orders = () => commands.image({ id: id(8001) }).orders;
   readAnswer(answer([media({ n: 8001, flow: 8101, w: 1024, h: 1024, text: 'A paper crane' })]));

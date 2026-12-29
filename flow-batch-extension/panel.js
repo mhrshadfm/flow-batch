@@ -79,6 +79,7 @@
     seen: '', // what the list was made from, to notice new images
     chosen: new Set(), // media ids
     result: new Map(), // media id -> { state, note }
+    names: new Map(), // media id -> { name, file }: images that weren't saved keep their file name for the next try
     show: 0, // how many are drawn; more with a button
     dir: null, // folder handle
     running: false,
@@ -1174,7 +1175,11 @@
       if (!(await DL.mayWrite(D.dir).catch(() => false))) return log(`Chrome didn't allow saving into “${D.dir.name}”. Press Download again and allow it, or choose another folder.`, 'warn');
     }
     const { dlSize: size, dlType: type, dlThere: ifThere } = S.settings;
-    const names = DL.numberNames(chosen.map((i) => i.name));
+    const names = DL.numberNames(
+      chosen.map((i) => i.name),
+      chosen.map((i) => (D.names.get(i.id) || {}).name === i.name && D.names.get(i.id).file)
+    );
+    chosen.forEach((i, n) => D.names.set(i.id, { name: i.name, file: names[n] }));
     const items = chosen.map((image, n) => ({ image, name: names[n], id: image.id }));
     const label = DL.SIZES[size].label;
     D.running = true;
@@ -1203,7 +1208,7 @@
         log,
         onState(it, state, note) {
           D.result.set(it.id, { state, note });
-          if (state === 'done' || state === 'skip') D.chosen.delete(it.id); // what stays selected still has to be downloaded
+          if (state === 'done' || state === 'skip') (D.chosen.delete(it.id), D.names.delete(it.id)); // what stays selected still has to be downloaded
           if (state === 'done' || state === 'skip' || state === 'error') D.left--;
           updateShot(it.id);
           renderBadge();
