@@ -51,6 +51,19 @@ check('detection off: nothing added', () => {
   assert.strictEqual(show(segs), '"Gordol runs."');
 });
 
+check('@names in any script are read to their end', () => {
+  const name = (text, chars) => show(P.buildSegments({ segs: P.parsePromptText(text) }, P.parseCharacterTable(chars || ''), true));
+  assert.strictEqual(name('@राधिका dances'), '[@राधिका] "dances"'); // Hindi vowels are marks, not letters
+  assert.strictEqual(name('@خرس\u200cکوچولو می‌دود'), '[@خرس\u200cکوچولو] "می‌دود"'); // written with a zero-width non-joiner
+  assert.strictEqual(name('@مُحَمَّد می‌دود'), '[@مُحَمَّد] "می‌دود"');
+  assert.strictEqual(name('@Rene\u0301 waves', 'Ren\u00e9 = rene'), '[@Ren\u00e9] "waves"'); // é as one letter or as two
+  assert.strictEqual(name('@گردول\u0650 خوشحال', 'Gordol = گردول'), '[@Gordol] "\u0650 خوشحال"'); // a vowel sign after the name is grammar
+  assert.strictEqual(name('@گردول\u200cها می‌دوند', 'Gordol = گردول'), '[@Gordol] "\u200cها می‌دوند"'); // so is an ending after a non-joiner
+  assert.strictEqual(name('@گردول\u200cها می‌دوند', 'Gordol = گردول\nGang = گردول\u200cها'), '[@Gang] "می‌دوند"'); // unless that is a name
+  assert.strictEqual(name('@گردول\u200cها، با هم', 'Gordol = گردول'), '[@Gordol] "\u200cها، با هم"');
+  assert.strictEqual(name('@گردول\u200cها @Luna', 'Gordol = گردول'), '[@Gordol] "\u200cها " [@Luna]');
+});
+
 check('@names are mapped case-insensitively to the Flow name', () => {
   assert.strictEqual(P.resolveName('GORDOLAK', table), 'Gordolak');
   assert.strictEqual(P.resolveName('Worker', table), 'Worker');

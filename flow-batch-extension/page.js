@@ -16,7 +16,7 @@
 
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   const isId = (v) => typeof v === 'string' && UUID.test(v);
-  const plain = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const plain = (s) => String(s || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
   const media = new Map(); // media id -> { id, project, flow, at, w, h, bytes, text, tokens, type, from }
   const flows = new Map(); // workflow id -> { id, project, title, current }; one tile in the grid

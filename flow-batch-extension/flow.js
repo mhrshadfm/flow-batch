@@ -32,7 +32,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const lastWord = (s) => clean(s).split(' ').pop();
-  const norm = (s) => clean(s).replace(/^@/, '').toLowerCase();
+  const norm = (s) => clean(s).replace(/^@/, '').normalize('NFC').toLowerCase();
 
   function visible(el) {
     if (!el || !el.isConnected) return false;

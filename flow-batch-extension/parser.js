@@ -10,7 +10,9 @@
 (function (root) {
   'use strict';
 
-  const NAME = '[\\p{L}\\p{N}_][\\p{L}\\p{N}_\\-]*';
+  // Hindi vowels and many accents are marks, and Persian joins words with a zero-width character. Arabic vowel signs
+  // and joiners only count between two letters: at the end they belong to the grammar of the sentence.
+  const NAME = '[\\p{L}\\p{N}_](?:[\\p{L}\\p{N}_\\-]|(?![\\u064b-\\u0652])\\p{M}|[\\u200c\\u200d\\u064b-\\u0652]+(?=\\p{L}))*';
   const MENTION_AT_START = new RegExp('^@(' + NAME + ')', 'u');
   const LINE_STARTS_WITH_MENTION = new RegExp('^\\s*@' + '[\\p{L}\\p{N}_]', 'u');
   const NEXT_MENTION = new RegExp('\\s@[\\p{L}\\p{N}_]', 'u');
@@ -20,7 +22,7 @@
   // ---------------------------------------------------------------- helpers
 
   function normalizeNewlines(s) {
-    return String(s || '').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
+    return String(s || '').replace(/^﻿/, '').replace(/\r\n?/g, '\n').normalize('NFC');
   }
 
   function escapeRe(s) {
@@ -370,17 +372,36 @@
     return hits.sort((a, b) => a.at - b.at).map((h) => h.name);
   }
 
+  /** "گردول‌ها" is the character گردول with a Persian ending, unless the list has the whole word as a name. */
+  function splitEnding(name, table) {
+    const listed = (n) => table.some((c) => c.aliases.some((a) => a.toLowerCase() === n.toLowerCase()));
+    if (listed(name)) return [name, ''];
+    for (let at = name.lastIndexOf('\u200c'); at > 0; at = name.lastIndexOf('\u200c', at - 1))
+      if (listed(name.slice(0, at))) return [name.slice(0, at), name.slice(at)];
+    return [name, ''];
+  }
+
   /**
    * The final segments sent to Flow: @names mapped to Flow character names,
    * and (if the prompt has no @names) characters found by name in the text.
    * With references off, image file names stay plain text.
    */
   function buildSegments(prompt, table, detectNames, references) {
-    let segs = prompt.segs.map((s) => {
-      if (s.t !== 'm') return { ...s };
-      if (!s.ref) return { t: 'm', name: resolveName(s.name, table) };
-      return references === false ? { t: 'x', text: s.name } : { ...s };
-    });
+    let segs = [];
+    let ending = ''; // goes back to the text after the name
+    for (const s of prompt.segs) {
+      if (s.t === 'x') segs.push({ ...s, text: ending + (ending && /^[^\s.,،;؛:!?؟)]/.test(s.text) ? ' ' : '') + s.text });
+      else if (ending) segs.push({ t: 'x', text: ending + ' ' });
+      ending = '';
+      if (s.t !== 'm') continue;
+      if (s.ref) segs.push(references === false ? { t: 'x', text: s.name } : { ...s });
+      else {
+        const [name, rest] = splitEnding(s.name, table);
+        segs.push({ t: 'm', name: resolveName(name, table) });
+        ending = rest;
+      }
+    }
+    if (ending) segs.push({ t: 'x', text: ending });
     if (references === false) segs = joinWords(segs);
     if (!segs.some((s) => s.t === 'm' && !s.ref) && detectNames) {
       const body = segs.map((s) => (s.t === 'x' ? s.text : ' ')).join('').replace(IMAGE_FILE, ' '); // "Gordol.png" is not Gordol
