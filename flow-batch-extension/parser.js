@@ -185,8 +185,8 @@
 
   function splitImagePromptBlocks(text) {
     // **IMAGE PROMPT · SG01**   or   **Image prompt A (first frame)**
-    // followed by a fenced block
-    const re = /\*\*\s*IMAGE PROMPT\b([^*\n]*)\*\*([^\n]*)\n\s*(```|~~~)[^\n]*\n([\s\S]*?)\n\s*\3/gi;
+    // followed by a fenced block, maybe with a note in between
+    const re = /\*\*\s*IMAGE PROMPT\b([^*\n]*)\*\*([^\n]*(?:\n(?!\s*(?:```|~~~|#{1,6}\s))(?![^\n]*(?:(?:IMAGE|VIDEO)\s+PROMPT|image-to-video))[^\n]*)*)\n\s*(```|~~~)[^\n]*\n(?:([\s\S]*?)\n)??\s*\3/gi;
     const out = [];
     let m;
     while ((m = re.exec(text))) {
@@ -210,7 +210,7 @@
           word = true;
         }
       }
-      out.push({ id, name, word, title, note: m[2], body: m[4] });
+      out.push({ id, name, word, title, note: m[2], body: m[4] || '' });
     }
     // Words that stand above several prompts name none of them.
     const same = (a, b) => a.name.toLowerCase() === b.name.toLowerCase();

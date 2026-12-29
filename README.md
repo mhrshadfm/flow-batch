@@ -80,7 +80,7 @@ While it runs, Chrome shows the bar **"Flow Batch" started debugging this browse
 2. Name the file in the prompt: `Max stands in the kitchen from kitchen.png`. `@kitchen.png` works too. A name with spaces needs quotes: `"my old kitchen.png"`.
 3. The panel shows it as a green 📎 chip, so you can check it before you press Start.
 
-- The line above an `**IMAGE PROMPT**` block counts too: `(attach S26-START.jpg as a reference)`.
+- A note next to the `**IMAGE PROMPT**` label or on the line below it counts too: `(attach S26-START.jpg as a reference)`.
 - A prompt that names no image gets none.
 - "Save it as S01.jpg" and "already generated as S01.jpg" are understood as the name of the result, not as a reference.
 - If the image isn't in the project, the prompt is skipped and marked ⚠. You can change that in Settings, or switch references off there.
