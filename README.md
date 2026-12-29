@@ -174,7 +174,7 @@ The simplest file has one prompt per paragraph. See [example-prompts.md](example
 - **@names at the start** become character chips. @names further down stay as plain text.
 - **No @name in a prompt?** Every character from your list whose name appears in the text is added.
 - **Character not in Flow?** The prompt is skipped and marked ⚠. You can change that in Settings.
-- **The name of a prompt** is its `IMAGE PROMPT` label (`**IMAGE PROMPT · TREE-HOUSE**` gives `TREE-HOUSE.jpg`), or else the heading above it. Prompts without either are numbered: `my-file-001`.
+- **The name of a prompt** is its `IMAGE PROMPT` label (`**IMAGE PROMPT · TREE-HOUSE**` gives `TREE-HOUSE.jpg`), or else the heading above its block or code block. Prompts in plain paragraphs and lists are numbered: `my-file-001`.
 
 ## Why does it need the "debugger" permission?
 
