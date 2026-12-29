@@ -126,10 +126,16 @@
     return out.filter((s) => s.t === 'm' || s.text !== '');
   }
 
+  const NOTE = /^\s*\([^)]*\)/;
+  const ABOUT_THE_FILE = /\b(attached|ingredient|reference|uploaded)\b/i;
+  /** Only @names and notes in brackets, no sentence. */
+  const isNameLine = (line) => !line.replace(IMAGE_FILE, '').replace(/\([^)]*\)/g, '').replace(new RegExp('@' + NAME, 'gu'), '').trim();
+
   /**
    * Reads the "@Name" lines at the top of a prompt.
    *   "@Gordol (attached ingredient)"  -> chip Gordol, the note in brackets is dropped
    *   "@gordol @A a man running"       -> chip gordol, chip A, text "a man running"
+   *   "@gordol (in a red coat) runs"   -> chip gordol, text "(in a red coat) runs"
    * Everything after those lines is kept as plain text (an @Name further down
    * stays plain text, so lock lines like "If the @Gordolak ingredient is
    * attached" never add a character by accident).
@@ -141,6 +147,11 @@
     const segs = [];
     while (i < lines.length && (LINE_STARTS_WITH_MENTION.test(lines[i]) || STARTS_WITH_QUOTED_FILE.test(lines[i]))) {
       const line = lines[i].trim();
+      const nameLine = isNameLine(line);
+      const noteAt = (at) => {
+        const note = (line.slice(at).match(NOTE) || [''])[0];
+        return nameLine || ABOUT_THE_FILE.test(note) ? note.length : 0;
+      };
       let pos = 0;
       while (pos < line.length) {
         const rest = line.slice(pos);
@@ -148,16 +159,14 @@
         if (file && file.index === 0) {
           segs.push({ t: 'm', name: (file[1] || file[2]).split(/[\\/]/).pop().trim(), ref: true });
           pos += file[0].length;
-          const note = line.slice(pos).match(/^\s*\([^)]*\)/);
-          if (note) pos += note[0].length;
+          pos += noteAt(pos);
           continue;
         }
         const m = rest.match(MENTION_AT_START);
         if (m) {
           segs.push({ t: 'm', name: m[1] });
           pos += m[0].length;
-          const note = line.slice(pos).match(/^\s*\([^)]*\)/);
-          if (note) pos += note[0].length;
+          pos += noteAt(pos);
           continue;
         }
         const nx = rest.search(NEXT_MENTION);
