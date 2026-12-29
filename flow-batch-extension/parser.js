@@ -409,16 +409,15 @@
   /** Characters whose name (or another name) appears in the text, in order. */
   function findNamesInText(text, table) {
     const hits = [];
-    for (const c of table) {
-      let best = -1;
+    for (const c of table)
       for (const a of c.aliases) {
-        const re = new RegExp('(?<![\\p{L}\\p{N}_])' + escapeRe(a) + '(?![\\p{L}\\p{N}_])', 'iu');
-        const m = re.exec(text);
-        if (m && (best === -1 || m.index < best)) best = m.index;
+        const re = new RegExp('(?<![\\p{L}\\p{N}_])' + escapeRe(a) + '(?![\\p{L}\\p{N}_])', 'giu');
+        for (const m of text.matchAll(re)) hits.push({ name: c.flowName, at: m.index, end: m.index + m[0].length });
       }
-      if (best !== -1) hits.push({ name: c.flowName, at: best });
-    }
-    return hits.sort((a, b) => a.at - b.at).map((h) => h.name);
+    // "Luna 2" and "Baby Luna" are not Luna
+    const inside = (a, b) => b.at <= a.at && a.end <= b.end && b.end - b.at > a.end - a.at;
+    const whole = hits.filter((a) => !hits.some((b) => inside(a, b)));
+    return [...new Set(whole.sort((a, b) => a.at - b.at).map((h) => h.name))];
   }
 
   /**
