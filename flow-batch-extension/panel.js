@@ -63,6 +63,7 @@
     left: 0, // prompts still to do in this run, shown on the toolbar button
     notThere: new Map(), // names that Flow didn't have in this run
     running: false,
+    sending: new Set(), // the files that the current run takes its prompts from
     paused: false,
     stop: false,
     hasKey: false, // is a Gemini key saved? The key itself never comes here
@@ -103,11 +104,12 @@
       return null;
     }
   }
+  const THIS_TAB = Math.random().toString(36).slice(2);
   let saveTimer = null;
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
-      const data = { files: S.files, settings: S.settings, collapsed: S.collapsed, closed: S.closed, pos: S.pos, tab: S.tab };
+      const data = { by: THIS_TAB, files: S.files, settings: S.settings, collapsed: S.collapsed, closed: S.closed, pos: S.pos, tab: S.tab };
       try {
         if (hasChromeStorage()) return void (await chrome.storage.local.set({ [KEY]: data }));
       } catch (e) {}
@@ -115,6 +117,31 @@
         localStorage.setItem(KEY, JSON.stringify(data));
       } catch (e) {}
     }, 400);
+  }
+
+  /** Another Flow tab saved its list. Without taking it over, this tab would later write its old ✓ marks back. */
+  function takeOver(data) {
+    const files = (data.files || []).map((f) => {
+      f.prompts.forEach((p) => p.status === 'running' && (p.status = ''));
+      const own = S.files.find((o) => o.name === f.name);
+      return own ? { ...f, open: own.open } : f;
+    });
+    if (S.running) {
+      // the run here keeps its own files, and the others stay where they are
+      for (const f of files) {
+        const at = S.files.findIndex((o) => o.name === f.name);
+        if (at === -1) S.files.push(f);
+        else if (!S.sending.has(S.files[at])) S.files[at] = f;
+      }
+    } else {
+      S.files = files;
+      const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+      if (JSON.stringify(settings) !== JSON.stringify(S.settings)) {
+        S.settings = settings;
+        renderSettings();
+      }
+    }
+    renderFiles();
   }
 
   // ------------------------------------------------------------ UI
@@ -760,6 +787,7 @@
       return;
     }
     S.running = true;
+    S.sending = new Set(items.map((it) => it.f));
     S.stop = false;
     S.paused = false;
     S.left = items.length;
@@ -939,6 +967,7 @@
     const { gModel: model, gSize: size, gRatio: ratio, gType: type, gCount: want } = S.settings;
     const price = geminiPrice();
     S.running = true;
+    S.sending = new Set(items.map((it) => it.f));
     S.stop = false;
     S.paused = false;
     S.left = 0;
@@ -1541,6 +1570,8 @@
     try {
       S.hasKey = !!(await chrome.storage.local.get(HAS_KEY))[HAS_KEY];
       chrome.storage.onChanged.addListener((changes) => {
+        const list = changes[KEY] && changes[KEY].newValue;
+        if (list && list.by !== THIS_TAB) takeOver(list);
         if (!changes[HAS_KEY]) return;
         S.hasKey = !!changes[HAS_KEY].newValue;
         renderGeminiHelp();
