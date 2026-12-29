@@ -62,6 +62,11 @@ check('plain file: one prompt per paragraph, list markers removed', () => {
   assert.deepStrictEqual(r.prompts.map((p) => show(p.segs)), ['[@gordol] "running"', '[@gordolak] "sleeping\\non a cloud"', '"Gordol eats rice"']);
 });
 
+check('lists numbered with Persian or Arabic digits are split as well', () => {
+  assert.deepStrictEqual(P.parseFile('۱. @گردول می‌دود\n۲- @گردولک می‌خوابد\n۱۰) یک درخت').prompts.map((p) => show(p.segs)), ['[@گردول] "می‌دود"', '[@گردولک] "می‌خوابد"', '"یک درخت"']);
+  assert.deepStrictEqual(P.parseFile('١. a cat\n\n٢. a dog').prompts.map((p) => show(p.segs)), ['"a cat"', '"a dog"']);
+});
+
 check('plain file: a numbered list without blank lines splits per line', () => {
   const r = P.parseFile('1. @gordol running\n2. @gordolak sleeping\n3. a tree');
   assert.strictEqual(r.prompts.length, 3);

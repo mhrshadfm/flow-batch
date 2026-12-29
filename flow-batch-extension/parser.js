@@ -234,7 +234,7 @@
     return out;
   }
 
-  const LIST_MARKER = /^\s*(?:[-*•+]\s+|(?:prompt\s*)?\d+\s*[.):\-]\s+)/i;
+  const LIST_MARKER = /^\s*(?:[-*•+]\s+|(?:prompt\s*)?\p{Nd}+\s*[.):\-]\s+)/iu;
 
   function cleanLines(text) {
     return text
