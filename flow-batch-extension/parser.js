@@ -268,14 +268,28 @@
       .filter((l) => !/^\s*\|.*\|\s*$/.test(l)); // table rows
   }
 
+  /** The prompts of a list without blank lines in between, or null. A prompt can go on in the next, indented line. */
+  function listItems(lines) {
+    if (lines.every((l) => LIST_MARKER.test(l))) return lines.length > 1 ? lines : null;
+    const depth = (l) => l.search(/\S/);
+    const items = [];
+    for (const l of lines) {
+      if (depth(l) > depth(lines[0])) items[items.length - 1] += '\n' + l.trim();
+      else if (LIST_MARKER.test(l)) items.push(l);
+      else return null;
+    }
+    return items.length > 1 ? items : null;
+  }
+
   function splitParagraphs(text) {
     const out = [];
     const paras = cleanLines(text).join('\n').split(/\n\s*\n/);
     for (const p of paras) {
       const lines = p.split('\n').filter((l) => l.trim());
       if (!lines.length) continue;
-      if (lines.length > 1 && lines.every((l) => LIST_MARKER.test(l))) {
-        for (const l of lines) out.push({ id: '', title: '', body: l.replace(LIST_MARKER, '') });
+      const items = listItems(lines);
+      if (items) {
+        for (const l of items) out.push({ id: '', title: '', body: l.replace(LIST_MARKER, '') });
       } else {
         out.push({ id: '', title: '', body: lines.join('\n').replace(LIST_MARKER, '') });
       }
