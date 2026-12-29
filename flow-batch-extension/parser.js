@@ -32,6 +32,14 @@
     return new TextDecoder(code).decode(b);
   }
 
+  /** Leaves out the settings of an Obsidian note ("properties"): names with values between two --- lines at the very top. */
+  function dropProperties(text) {
+    const [block, inside] = text.match(/^---[ \t]*\n([\s\S]+?)\n---[ \t]*(?:\n|$)/) || [];
+    const name = /^[\p{L}\p{N}_-]+:(?:\s|$)/u;
+    const lines = (inside || '').split('\n');
+    return name.test(lines[0]) && lines.every((l) => name.test(l) || /^(?:\s+\S|- |#)/.test(l)) ? text.slice(block.length) : text;
+  }
+
   function escapeRe(s) {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
@@ -318,7 +326,7 @@
    * returns { mode, prompts: [{ id, name, title, segs }] }; name is set only when it is more than the id
    */
   function parseFile(content, mode) {
-    const text = normalizeNewlines(content instanceof ArrayBuffer ? decode(content) : content);
+    const text = dropProperties(normalizeNewlines(content instanceof ArrayBuffer ? decode(content) : content));
     let used = mode || 'auto';
     let blocks;
     if (used === 'auto') {
