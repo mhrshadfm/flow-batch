@@ -56,6 +56,12 @@ check('@names are mapped case-insensitively to the Flow name', () => {
   assert.strictEqual(P.resolveName('Worker', table), 'Worker');
 });
 
+check('plain file: a heading or a --- line ends a prompt, also without blank lines', () => {
+  const read = (md) => P.parseFile(md).prompts.map((p) => show(p.segs));
+  assert.deepStrictEqual(read('## Park\n@gordol runs\n## Pool\n@gordolak swims'), ['[@gordol] "runs"', '[@gordolak] "swims"']);
+  assert.deepStrictEqual(read('@gordol runs\nin the sun\n---\n@gordolak swims'), ['[@gordol] "runs\\nin the sun"', '[@gordolak] "swims"']);
+});
+
 check('plain file: one prompt per paragraph, list markers removed', () => {
   const r = P.parseFile('# My prompts\n\n1. @gordol running\n\n2. @gordolak sleeping\non a cloud\n\n---\n\n- Gordol eats rice\n');
   assert.strictEqual(r.mode, 'paragraphs');

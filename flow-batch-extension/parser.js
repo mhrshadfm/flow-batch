@@ -239,8 +239,8 @@
   function cleanLines(text) {
     return text
       .split('\n')
-      .filter((l) => !/^\s*#{1,6}\s/.test(l)) // headings
-      .filter((l) => !/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(l)) // rules
+      .map((l) => (/^\s*#{1,6}\s/.test(l) ? '' : l)) // headings; the empty line keeps the prompts around them apart
+      .map((l) => (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(l) ? '' : l)) // rules
       .filter((l) => !/^\s*\|.*\|\s*$/.test(l)); // table rows
   }
 
