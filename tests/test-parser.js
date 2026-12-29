@@ -46,6 +46,16 @@ check('Persian names are found too, and گردول does not match inside گرد�
   assert.deepStrictEqual(P.findNamesInText('فقط گردولک', table), ['Gordolak']);
 });
 
+check('a name inside a longer name does not count', () => {
+  const two = P.parseCharacterTable('Luna = لونا\nLuna 2\nBaby Luna = لونا کوچولو');
+  const found = (text) => P.findNamesInText(text, two);
+  assert.deepStrictEqual(found('Luna 2 sits on a bench'), ['Luna 2']);
+  assert.deepStrictEqual(found('Baby Luna sleeps'), ['Baby Luna']);
+  assert.deepStrictEqual(found('لونا کوچولو خوابیده'), ['Baby Luna']);
+  assert.deepStrictEqual(found('Baby Luna waves at Luna and Luna 2'), ['Baby Luna', 'Luna', 'Luna 2']);
+  assert.deepStrictEqual(found('Luna2 and Lunatic'), []);
+});
+
 check('detection off: nothing added', () => {
   const segs = P.buildSegments({ segs: P.parsePromptText('Gordol runs.') }, table, false);
   assert.strictEqual(show(segs), '"Gordol runs."');
