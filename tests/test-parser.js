@@ -74,6 +74,19 @@ check('code blocks: video prompts are skipped', () => {
   assert.strictEqual(r.prompts[0].title, 'A');
 });
 
+check('code blocks in a list, with longer fences, empty or never closed', () => {
+  const read = (md) => {
+    const r = P.parseFile(md);
+    return [r.mode, ...r.prompts.map((p) => show(p.segs))];
+  };
+  const want = ['code', '[@gordol] "cooks\\n  slowly"', '"a tree"'];
+  assert.deepStrictEqual(read('1. Kitchen\n   ```\n   @gordol cooks\n     slowly\n   ```\n\n2. Garden\n   ```text\n   a tree\n   ```\n'), want);
+  assert.deepStrictEqual(read('````\n@gordol cooks\n  slowly\n````\n\n~~~~\na tree\n~~~~'), want);
+  assert.deepStrictEqual(read('### A\n```\n```\n### B\n```\n@gordol cooks\n  slowly\n```\n### C\n```\na tree\n```\n'), want);
+  assert.deepStrictEqual(read('```\n@gordol cooks\n  slowly\n```\n\n```\na tree\n'), want);
+  assert.deepStrictEqual(read('- Code:\n  ```json\n  {}\n  ```\n\n```\na tree\n```'), ['code', '"a tree"']);
+});
+
 const first = (md, refs) => show(P.buildSegments(P.parseFile(md).prompts[0], table, true, refs));
 
 check('an image named in the prompt becomes a reference, once, where it is named', () => {
