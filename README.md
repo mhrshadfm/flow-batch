@@ -219,6 +219,10 @@ example-prompts.md
 
 Run the tests with [Node.js](https://nodejs.org/): `node tests/test-parser.js`, `node tests/test-download.js` and `node tests/test-gemini.js`
 
+## Contributing
+
+Found a bug or have an idea? [CONTRIBUTING.md](CONTRIBUTING.md) explains how to report it, run the project from source and send a change.
+
 ## Author and license
 
 Flow Batch is made by **[@mhrshadfm](https://github.com/mhrshadfm)**.
